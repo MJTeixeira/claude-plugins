@@ -1,5 +1,5 @@
 import type { EngineInterface, TurnCompleteInput, TurnStartInput } from 'claude-code'
-import { asksChanged, asksCompose, asksSettle } from './ask'
+import { asksChanged, asksCompose, asksSettle, asksSubmitted } from './ask'
 import type { AskWake } from './ask'
 import { briefsChanged, briefsCompose, briefsSettle } from './briefs'
 import type { BriefWake } from './briefs'
@@ -123,6 +123,7 @@ export async function submitNext($: EngineInterface): Promise<void> {
       const next = await composeOf($, source)
       if (!next) continue
       core.slot = {kind: 'submitted', source, wake: next.wake}
+      if (source === 'asks') asksSubmitted(next.wake as AskWake)
       await changed($)
       if (source === 'discord') roomSubmitted($, next.wake as Batch)
       if (source === 'asks') trackTargeted(next.wake.marker, (next.wake as AskWake).target)

@@ -13,10 +13,17 @@ import type { Drawing } from './raster'
 import { accountCandidate, autoCandidates, FAMILIES, familyOf, formatCandidate, parseAccounts, parseCandidates, SIZES } from './chain'
 import type { Candidate, Size } from './chain'
 import {
-  accountDirs, accountNames, accountSetting, branchProtection, busyAtSetting, cliModels, correctUnfinishedNotice, delegateOf, delegateSetting, formatAccounts, foundAccounts, installedVendors, jobNames, jobsOf, parseSeatLine, seatCandidates, seatJobs, seatLineForms, TIERS,
-  saveOptions, seatConfigFrom, setAccounts, setDelegate, setJobs, setSeatConfig, setSize, sizeCandidates, probeSandboxes, pruneSeats, singleFlightPoll, startSeat,
-} from './router'
-import type { Delegate, ExternalVendor, FoundAccount, Jobs, Policies } from './router'
+  accountDirs, accountNames, accountSetting, busyAtSetting, delegateSetting, formatAccounts, jobNames, jobsOf, seatJobs, TIERS,
+  saveOptions, seatConfigFrom, setAccounts, setDelegate, setJobs, setSeatConfig, setSize,
+} from './seat-config'
+import type { Delegate, ExternalVendor, Jobs, Policies } from './seat-config'
+import { parseSeatLine, seatLineForms } from './seat-line'
+import { cliModels, foundAccounts, installedVendors, probeSandboxes } from './discovery'
+import type { FoundAccount } from './discovery'
+import { seatCandidates, sizeCandidates } from './candidates'
+import { branchProtection } from './branch-protection'
+import { correctUnfinishedNotice } from './resume-notice'
+import { pruneSeats, singleFlightPoll, startSeat } from './live'
 import { answered, noteClear, sighted, stopTask, turnEnded, unanswered, undeliveredLines } from './delivery'
 import { decide, delegateReason, noteComposed, quotaLines, refreshBand, refreshQuotas, writeSessionQuota } from './quota'
 import { agentActed, agentCard, agentEnded, agentSpawned, agentStepped, agentToolDone, LISTED_RUNNING, nativeAgents } from './agents'

@@ -10,7 +10,9 @@ import { clockTime } from './art'
 import { familyOf } from './chain'
 import type { Candidate } from './chain'
 import { homeDir, join, seatHome, slashed } from './layout'
-import type { CandidateSet, Delegate, ExternalVendor, Initial, Marker, Match } from './router'
+import type { CandidateSet, Initial } from './candidates'
+import type { Delegate, ExternalVendor, Match } from './seat-config'
+import type { Marker } from './seat-line'
 import { FACTS, durationName } from '../bin/vendors/index.mjs'
 
 type Want = { key: string, vendor: SeatVendor, scopes: string[], optional: string[], dir?: string, accountKey?: string }
