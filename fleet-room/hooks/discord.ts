@@ -49,7 +49,7 @@ const parseMessage = (value: unknown): Message => {
   const bots = new Set(arrayOf(wire.mentions).filter(value => objectOf(value).bot === true).map(value => objectOf(value).id))
   const names = new Map(mentions.map(me => [me.id as string, me.name]))
   return { id: idOf(wire.id), author: { ...meOf(author), isBot: author.bot === true || wire.webhook_id !== undefined },
-    content: nameOf(wire.content).replace(/<@!?(\d+)>/g, (match, id: string) => names.has(id) ? '<@' + id + '|' + nameLabel(names.get(id)!, 80) + '>' : match),
+    content: nameOf(wire.content).replace(/<@!?(\d+)>/g, (match, id: string) => names.has(id) ? nameLabel(names.get(id)!, 80) + ' (<@' + id + '>)' : match),
     mentions: mentions.map(me => me.id), mentionedBots: mentions.filter(me => bots.has(me.id)), roles: arrayOf(wire.mention_roles).map(idOf),
     attachments: wire.attachments === undefined ? 0 : arrayOf(wire.attachments).length, isSystem: ![0, 19].includes(Number(wire.type)) }
 }

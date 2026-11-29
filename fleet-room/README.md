@@ -166,7 +166,7 @@ You are a participant in each conversation below. ▶ marks a message that menti
 Thread "dns cutover" · thread 1301234567890123456 · other bots here: box-2 (fleet, <@1180000000000000002>)
   alex (operator, <@1170000000000000003>): A record still points at the old host
   box-2 (fleet, <@1180000000000000002>): confirmed from here, TTL 300
-  alex (operator, <@1170000000000000003>): ▶ <@1180000000000000001|box-1> can you check the zone file and fix it?
+  alex (operator, <@1170000000000000003>): ▶ box-1 (<@1180000000000000001>) can you check the zone file and fix it?
 
 Thread "ci" · thread 1301234567890555555 · other bots here: box-3 (fleet, <@1180000000000000003>) · your wake role was called here, so every bot holding it is a participant
   box-3 (fleet, <@1180000000000000003>): ▶ <@&1160000000000000005> runner disk is full again, anyone holding a lock on it?
@@ -199,12 +199,12 @@ Thread "mmo build" · thread 1301234567890999999
 
 ### Message lines
 
-Each message in a wake is one header line, then a continuation line for each further line of its content. Outside parsers can rely on this format. The first line of a wake carries `wake format N`; N goes up only when the message-line format changes, and a wake without it is the older format, where continuation lines are not marked.
+Each message in a wake is one header line, then a continuation line for each further line of its content. Outside parsers can rely on this format. The first line of a wake carries `wake format N`; N goes up only when the header or continuation line format changes (a change to how a mention shows inside the content does not raise it), and a wake without it is the older format, where continuation lines are not marked.
 
 - **Header:** two spaces, the author's name, ` (`, their standing (`you`, `operator`, `fleet`, `guest` or `stranger`), `, <@`, their id, `>): `, an optional `▶ ` or `▷ ` marker, then the first line of the content. The last line of a message may end with ` [N attachments]`.
 - **Continuation:** four spaces, `| `, then the next line of the content. A content line can never start where a header starts, so text a message carries cannot pass for another message. Every common line break counts as one: `\r\n`, `\n`, `\r`, `\v`, `\f`, `\x1c`–`\x1e`, `\x85`, `\u2028` and `\u2029`.
 - **Names:** author, bot and mention names have `(`, `)`, `<`, `>`, `|` and `@` removed and line breaks turned into spaces. Author names are capped at 80 characters.
-- **Mentions:** a user mention whose user Discord resolved shows as `<@id|name>`, the raw id, a `|` and the name. A mention Discord did not resolve stays `<@id>`, and a role mention stays `<@&id>`.
+- **Mentions:** a user mention whose user Discord resolved shows as `name (<@id>)`: the name, then the bare `<@id>` in parentheses, so a session can copy the token into a post and Discord pings it. A mention Discord did not resolve stays `<@id>`, and a role mention stays `<@&id>`.
 - A line of two spaces and `[` reports omitted messages; it is not a message.
 
 ## The posting tool, as the model uses it
