@@ -311,7 +311,15 @@ VBCSCompiler process running after it. Build servers you started yourself are le
   `%APPDATA%` there, so no npm-installed CLI starts.
 - A seat's agy settings are yours with the guard's deny list added, and a seat never spends AI
   credits once the plan's quota runs out. A reviewer without a worktree starts none of your agy MCP
-  servers and gets no `gh` login or keychain. An owner, and a reviewer with a worktree, keep them.
+  servers and gets no `gh` login. On macOS its private keychain contains only a copy of your
+  agy login (`gemini` / `antigravity`), with no other operator keychain item. An owner, and a
+  reviewer with a worktree, keep your tools and keychain.
+- A macOS reviewer copies the agy login at attempt start. Token refreshes stay in the seat
+  keychain and disappear with that home; they are never written back to your keychain. Your
+  cached access token can expire, but its Google OAuth refresh token remains usable, so your
+  next agy run (and a new seat) can refresh independently. Rebuilding an existing home keeps
+  its refreshed login. A locked or inaccessible operator login fails the launch within five
+  seconds instead of waiting indefinitely for keychain access.
 - Each agy seat runs under a home folder of its own whose links reach your agy sign-in. The mod
   deletes that folder when each attempt ends. agy saves the images it makes there, so the mod first
   copies them to the seat's `artifacts` folder, and the report names each copy.

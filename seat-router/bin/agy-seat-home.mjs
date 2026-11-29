@@ -6,8 +6,9 @@
 // config/hooks.json adds owner-guard.mjs to the operator's hooks, and its deny list
 // keeps the irreversible commands out besides. A reviewer starts none of the
 // operator's MCP servers (its config/mcp_config.json lists none) and gets neither the
-// operator's gh login nor the macOS keychain gh keeps its token in, but an empty keychain
-// of its own; an owner keeps them all. Nothing under the operator's ~/.gemini is touched.
+// operator's gh login nor the macOS keychain gh keeps its token in, but a keychain
+// of its own containing only the agy login; an owner keeps them all. Nothing under
+// the operator's ~/.gemini is touched.
 // `--home DIR` builds the HOME at DIR instead of the shared one; `--own DIR` names the seat's folder to the guard,
 // and holds in DIR/agy-state the conversation store the operator has none of. Each `--main DIR` makes the guard a
 // worktree reviewer's, which leaves that checkout alone; such a reviewer is built `owner`, with the operator's tools.
@@ -15,7 +16,7 @@
 // to `--keep DIR` (skipping agy view copies and subfolders), prints each copy's path, and deletes HOME even when a copy fails.
 // Usage: node agy-seat-home.mjs [owner] [--home DIR] [--own DIR] [--main DIR]...
 //        node agy-seat-home.mjs release --home DIR --own DIR --transcript FILE --keep DIR
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
@@ -194,7 +195,7 @@ linkAll(join(real, '.gemini', 'config'), config, own)
 const keychains = join(seat, 'Library', 'Keychains')
 const gh = join(seat, '.config', 'gh')
 // agy saves a refreshed login with `security`, which finds the default keychain under HOME. A HOME with
-// none makes macOS raise "Keychain Not Found" and agy wait on it, so a reviewer gets an empty keychain at
+// none makes macOS raise "Keychain Not Found" and agy wait on it, so a reviewer gets its own keychain at
 // the path macOS defaults to, unlocked and never locking again.
 const ownKeychain = () => {
   const file = join(keychains, 'login.keychain-db')
@@ -203,6 +204,27 @@ const ownKeychain = () => {
   if (!existsSync(file)) security('create-keychain', '-p', '', file)
   security('unlock-keychain', '-p', '', file)
   security('set-keychain-settings', file)
+  const find = ['find-generic-password', '-s', 'gemini', '-a', 'antigravity', '-w']
+  const read = (base, path) => spawnSync('/usr/bin/security', [...find, path], {
+    env: { ...process.env, HOME: base }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000,
+  })
+  const existing = read(seat, file)
+  if (existing.status === 0) return
+  if (existing.status !== 44) throw new Error('agy-seat-home: cannot read the seat agy login')
+  const source = join(real, 'Library', 'Keychains', 'login.keychain-db')
+  if (!existsSync(source)) return
+  const login = read(real, source)
+  if (login.status === 44) return
+  if (login.status !== 0) throw new Error('agy-seat-home: cannot read the operator agy login without interaction')
+  // security -w appends a newline. Hex input to security -i keeps the credential out of argv,
+  // shell parsing and error messages; the creating security tool remains the item's trusted app.
+  const token = login.stdout.subarray(0, login.stdout.length - 1).toString('hex')
+  const copied = spawnSync('/usr/bin/security', ['-i'], {
+    env: { ...process.env, HOME: seat }, cwd: keychains, encoding: 'utf8', timeout: 5_000,
+    input: `add-generic-password -s gemini -a antigravity -X ${token} login.keychain-db\n`,
+    stdio: ['pipe', 'ignore', 'pipe'],
+  })
+  if (copied.status !== 0) throw new Error('agy-seat-home: cannot copy the agy login into the seat keychain')
 }
 if (tier !== 'owner') {
   for (const path of [keychains, gh]) if (isLink(path)) unlink(path)

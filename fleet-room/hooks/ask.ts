@@ -1,8 +1,10 @@
 import type {EngineInterface, Timer} from 'claude-code'
 import {botOf, capHistory, chatOf, DiscordFailure, messagesAfter, need, newest, roomOf, send, startThread, threadOf, whoAmI} from './discord'
 import type {Link} from './discord'
-import {asSnowflake, bodyOf, capVerdict, isNewer, justBefore, MAX_PER_THREAD, MAX_WAKE_CHARS, mintedAt, nameLabel, rowCost, standingOf, tailBots} from './room'
+import {asSnowflake, bodyOf, capVerdict, isNewer, justBefore, MAX_PER_THREAD, MAX_WAKE_CHARS, nameLabel, rowCost, standingOf, tailBots} from './room'
 import type {Me, Message, Room, Snowflake} from './room'
+import {GRACE_MS, isShown, nextStage, readsReplies} from './ask-stage'
+import type {AskEvent, AskState, WakeItem} from './ask-stage'
 import {postScope} from './watch'
 import {isBusy, isLive, processStamp, restore, slot, submitNext, trackTargeted} from './wake'
 
@@ -22,9 +24,6 @@ export const coverageOf = (registrations: readonly AskRegistration[], now: numbe
 }
 
 export const ASK_POLL_MS = 10_000
-const GRACE_MS = 60_000
-/** How long past its window an ask may still hold replies it owes a wake, so a capped or stuck session cannot hold a thread forever. */
-const HOLD_MS = 60 * 60 * 1000
 const DEFAULT_WAIT_MINUTES = 30
 const MAX_WAIT_MINUTES = 120
 // $.fs can neither rename nor delete, so both run in a Node child: a write lands whole through a rename, and a delete of a file already gone succeeds.
@@ -34,35 +33,9 @@ const REMOVE_SCRIPT = "try { require('node:fs').unlinkSync(process.argv[1]) } ca
 const OWN_PREFIX = 'ask-file/'
 const NAMES_KEY = 'ask-names'
 
-/**
- * One open ask of this session in one thread; a follow-up ask there reuses it. Replies minted until `windowEnd` route here.
- * `askedAt` is the id of the latest question's first posted message, the first question or a follow-up. That question is answered
- * once `settledThrough`, moved only when a wake turn ends, is at or past it: a settled wake showed a fleet or operator reply newer than
- * it, or its closing wake. Message ids, not when a wake was composed, decide this, so neither a backlog of replies to an earlier
- * question nor a wake under way while a follow-up is asked can answer the follow-up. A thread deleted on Discord ends reading and
- * owes the session one line saying so: every later wake of the ask carries it, with any replies still waiting, and the ask owes
- * it until such a wake settles (`isGoneShown`).
- * `fetched`, `fetchedAt`, `pending`, `isGap`, `isGone` and `isGoneShown` live in memory only: after a restart the replies are read
- * again from `receivedThrough`.
- */
-type OpenAsk = {
-  path: string, thread: Snowflake, name: string, guild: Snowflake, me: Me, to: string[],
-  registration: AskRegistration, windowEnd: number, askedAt: Snowflake, settledThrough?: Snowflake,
-  fetched: Snowflake, fetchedAt: number, pending: Message[], isGap: boolean, isGone: boolean, isGoneShown: boolean, writing: Promise<void>,
-}
-/**
- * Where an open ask stands, read from it and the wake slot whenever needed. `open` routes replies here; `pending` holds fleet or
- * operator replies for the next wake; `submitted` has them in a wake whose turn has not settled; `closing` ended its window with its
- * latest question unanswered, or its thread deleted unsaid, and owes one closing wake; `settled` owes nothing and is released, which
- * writes `until` 0 and forgets it.
- */
-type Stage = 'open' | 'pending' | 'submitted' | 'closing' | 'settled'
-/**
- * One ask's part of a wake: `through` is the newest message it delivers, the guests it only counts and its own posts included.
- * `answers` is what `settledThrough` moves to when it settles: its newest shown reply, or for a closing wake the question it closes.
- */
-type WakeItem = {path: string, through?: Snowflake, answers?: Snowflake, isGone?: true}
+type OpenAsk = AskState & {writing: Promise<void>}
 export type AskWake = {marker: string, target: string, items: readonly WakeItem[]}
+/** Durable v2 omits transient stages: resume replays from the file watermark and restores only a live process's wake. */
 type SavedAsk = Pick<OpenAsk, 'path' | 'thread' | 'name' | 'guild' | 'me' | 'to' | 'windowEnd' | 'askedAt' | 'settledThrough'>
 type Saved = {v: 2, count: number, asks: SavedAsk[], wake?: {kind: 'submitted' | 'running', wake: AskWake, turnId?: string, process?: string}}
 /** `busyAt` is when this session was last seen busy (`isBusy`): the hold limit counts only the time it has been stuck since. */
@@ -186,22 +159,17 @@ async function sessionName($: EngineInterface): Promise<string> {
   return nameLabel(await $.session.id(), 80)
 }
 
-const isShown = (room: Room, open: OpenAsk, message: Message): boolean => {
-  const standing = standingOf(room, open.me, message.author)
-  return !message.isSystem && (standing === 'fleet' || standing === 'operator')
+/** Applies a pure transition before awaiting I/O, so concurrent results see the latest stage. */
+async function transition($: EngineInterface, a: Asks, open: OpenAsk, event: AskEvent): Promise<void> {
+  const next = nextStage(open, event)
+  Object.assign(open, next.ask)
+  for (const effect of next.effects) {
+    if (effect.kind === 'release') await release($, a, open)
+    else if (effect.kind === 'persist') await persist($, open)
+    else $.ui.log('fleet-room: released the ask in thread ' + open.thread + ' after an hour stuck past its window; its undelivered replies go to the listener.')
+  }
 }
-const inFlight = (): ReadonlySet<string> => {
-  const current = slot()
-  return new Set((current.kind === 'submitted' || current.kind === 'running') && current.source === 'asks' ? (current.wake as AskWake).items.map(item => item.path) : [])
-}
-// Replies are read until a successful read that started after the window ended, so a reply minted just before the end is still seen.
-const isReading = (open: OpenAsk, now: number): boolean => !open.isGone && (now < open.windowEnd || open.fetchedAt <= open.windowEnd)
-const stageOf = (room: Room, open: OpenAsk, now: number, flying: ReadonlySet<string>): Stage => flying.has(open.path) ? 'submitted'
-  : open.pending.some(message => isShown(room, open, message)) ? 'pending'
-  : isReading(open, now) ? 'open'
-  : (open.isGone ? open.isGoneShown : isAnswered(open)) ? 'settled' : 'closing'
-const isAnswered = (open: OpenAsk): boolean => open.settledThrough !== undefined && !isNewer(open.askedAt, open.settledThrough)
-const isLater = (id: Snowflake, than: Snowflake | undefined): boolean => than === undefined || isNewer(id, than)
+const context = (a: Asks, now: number) => ({room: a.room, now, busyAt: a.busyAt})
 const clockOf = (ms: number): string => new Date(ms).toISOString().slice(11, 16) + ' UTC'
 const linkOf = (open: Pick<OpenAsk, 'guild' | 'thread'>): string => 'https://discord.com/channels/' + open.guild + '/' + open.thread
 
@@ -257,10 +225,10 @@ export async function resumeAsks($: EngineInterface, room: Room, link: Link): Pr
   for (const ask of saved.asks) {
     const registration = await readRegistration($, ask.path, ask.thread)
     if (!registration) continue
-    const open: OpenAsk = {...ask, registration, fetched: registration.receivedThrough ?? justBefore(registration.from), fetchedAt: 0, pending: [],
-      isGap: false, isGone: false, isGoneShown: false, writing: Promise.resolve()}
+    const open: OpenAsk = {...ask, registration, fetched: registration.receivedThrough ?? justBefore(registration.from), pending: [],
+      isGap: false, reading: {kind: 'live', fetchedAt: 0}, stage: {kind: 'open'}, writing: Promise.resolve()}
     if (registration.until > now) a.open.set(open.path, open)
-    else if (registration.until !== 0) await release($, a, open)
+    else if (registration.until !== 0) await transition($, a, open, {...context(a, now), kind: 'session-end'})
   }
   if (saved.wake && await isLive($, saved.wake.process, false)) {
     trackTargeted(saved.wake.wake.marker, saved.wake.wake.target)
@@ -269,7 +237,7 @@ export async function resumeAsks($: EngineInterface, room: Room, link: Link): Pr
       : {kind: 'submitted', source: 'asks', wake: saved.wake.wake})
   }
   if (a.open.size) startPolling($, a)
-  await save($, a)
+  await asksChanged($)
 }
 
 export async function ask($: EngineInterface, room: Room, link: Link, raw: Record<string, unknown>): Promise<AskOutput> {
@@ -319,16 +287,13 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
     let open = [...a.open.values()].find(candidate => candidate.thread === target.id && candidate.me.id === me.id)
     if (open) {
       // A second file of this session's in one thread would deliver every reply twice, so a follow-up extends the open ask.
-      open.windowEnd = Math.max(open.windowEnd, windowEnd)
-      open.to = [...new Set([...open.to, ...names])]
-      open.registration.until = Math.max(open.registration.until, open.windowEnd + GRACE_MS)
-      await persist($, open)
+      await transition($, a, open, {...context(a, now), kind: 'window-extended', windowEnd, to: names})
     } else {
       // Everything after the newest message read here is this ask's, its question's chunks and the replies between them included.
       const start = recent[0]?.id ?? target.id
       const registration: AskRegistration = {thread: target.id, from: String(BigInt(start) + 1n) as Snowflake, until: windowEnd + GRACE_MS, asker: await sessionName($)}
       open = {path: await registrationFolder($, me.id, target.id) + '/' + crypto.randomUUID() + '.json', thread: target.id, name: target.name,
-        guild: meta.guild, me, to: names, registration, windowEnd, askedAt: start, fetched: start, fetchedAt: 0, pending: [], isGap: false, isGone: false, isGoneShown: false,
+        guild: meta.guild, me, to: names, registration, windowEnd, askedAt: start, fetched: start, pending: [], isGap: false, reading: {kind: 'live', fetchedAt: 0}, stage: {kind: 'open'},
         writing: Promise.resolve()}
       unposted = open
       await persist($, open)
@@ -336,7 +301,7 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
     const posted = need(await send($, link, target.id, open.registration.asker + ' @ ' + nameLabel(me.name, 80) + ':\n'
       + [...recipients.keys()].map(id => '<@' + id + '>').join(' ') + '\n' + raw.question, room.cap - tailBots(recent), [...recipients.keys()]))
     // The first chunk carries the mentions, so a reply may come before the last chunk is posted.
-    open.askedAt = posted[0] ?? open.askedAt
+    await transition($, a, open, {...context(a, now), kind: 'question-posted', askedAt: posted[0] ?? open.askedAt})
     unposted = undefined
     a.open.set(open.path, open)
     startPolling($, a)
@@ -347,7 +312,7 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
   } catch (error) {
     return {deny: error instanceof DiscordFailure ? error.outcome.why : 'fleet-room ask failed; the question may already be posted. Check its thread before repeating.'}
   } finally {
-    if (unposted) await release($, a, unposted)
+    if (unposted) await transition($, a, unposted, {...context(a, await $.clock.now()), kind: 'session-end'})
   }
 }
 
@@ -364,64 +329,21 @@ async function scan($: EngineInterface): Promise<void> {
   if (isBusy()) a.busyAt = now
   let isReleased = false
   for (const open of [...a.open.values()]) {
-    if (!isBackingOff && isReading(open, now)) await fetchReplies($, a, open, now)
-    // A settle, a /clear or a session end may have released this ask while the read ran; touching it now would revive its file.
-    if (asks !== a || a.open.get(open.path) !== open) continue
-    const stage = stageOf(a.room, open, now, inFlight())
-    if (stage === 'settled' || now >= holdEnd(a, open, stage)) {
-      if (stage !== 'settled') $.ui.log('fleet-room: released the ask in thread ' + open.thread + ' after an hour stuck past its window; its undelivered replies go to the listener.')
-      await release($, a, open)
-      isReleased = true
-      continue
-    }
-    await keepUntil($, a, open, stage, now)
+    const wasOpen = a.open.has(open.path)
+    if (!isBackingOff && readsReplies(open, now)) await fetchReplies($, a, open, now)
+    if (asks !== a) return
+    await transition($, a, open, {...context(a, now), kind: 'window-end'})
+    if (wasOpen && !a.open.has(open.path)) isReleased = true
   }
   if (isReleased) await save($, a)
   if (asks === a) await submitNext($)
 }
 async function fetchReplies($: EngineInterface, a: Asks, open: OpenAsk, startedAt: number): Promise<void> {
   const result = await messagesAfter($, a.link, open.thread, open.fetched)
-  if (result.kind === 'error' && result.status === 404) {
-    open.isGone = true
-    return
-  }
-  if (result.kind !== 'ok') return
-  open.fetchedAt = startedAt
-  if (result.value.gap) open.isGap = true
-  for (const message of result.value.messages) {
-    if (!isNewer(message.id, open.fetched)) continue
-    if (mintedAt(message.id) > open.windowEnd) break
-    open.pending.push(message)
-    open.fetched = message.id
-  }
-  if (skipOwn(a, open)) await persist($, open)
-}
-/**
- * Covers the own posts and system notices at the head of what waits, which need no wake, so the ask's own question never joins the
- * listener to the conversation. Only a run of such messages is covered, never a reply behind it.
- */
-const skipOwn = (a: Asks, open: OpenAsk): boolean => {
-  let skipped: Snowflake | undefined
-  while (open.pending[0] && (open.pending[0].isSystem || standingOf(a.room, open.me, open.pending[0].author) === 'you')) skipped = open.pending.shift()!.id
-  const received = open.registration.receivedThrough
-  if (!skipped || (received && !isNewer(skipped, received))) return false
-  open.registration.receivedThrough = skipped
-  return true
-}
-/**
- * When an ask past its window is released though it still reads or owes a wake. A submitted wake is never cut off: this live session
- * will settle it. A wake waiting to be composed is held for an hour of the session being stuck, as at the loop cap or after a dropped
- * submit, never while it is busy and will compose the wake once its turn ends. Reads that keep failing get an hour past the window.
- */
-const holdEnd = (a: Asks, open: OpenAsk, stage: Stage): number => stage === 'submitted' ? Infinity
-  : (stage === 'pending' || stage === 'closing' ? Math.max(open.windowEnd, a.busyAt) : open.windowEnd) + HOLD_MS
-/** Keeps the file live through the window, and past it while the ask still reads or owes a wake, up to its hold limit. */
-async function keepUntil($: EngineInterface, a: Asks, open: OpenAsk, stage: Stage, now: number): Promise<void> {
-  const limit = holdEnd(a, open, stage)
-  const until = Math.max(open.windowEnd + GRACE_MS, Math.min(now + GRACE_MS, limit))
-  if (until <= open.registration.until) return
-  open.registration.until = until
-  await persist($, open)
+  if (asks !== a) return
+  await transition($, a, open, {...context(a, startedAt), ...(result.kind === 'error' && result.status === 404
+    ? {kind: 'thread-gone' as const}
+    : {kind: 'poll-result' as const, result: result.kind === 'ok' ? {...result.value, startedAt} : undefined})})
 }
 
 const RULE = 'Answer in a thread with mcp__fleet-room__ask (give its thread id) or mcp__fleet-room__post; your answer in this session is not posted. '
@@ -430,7 +352,7 @@ export async function asksCompose($: EngineInterface): Promise<{wake: AskWake, t
   const a = asks
   if (!a) return undefined
   const now = await $.clock.now()
-  const ready = [...a.open.values()].filter(open => ['pending', 'closing'].includes(stageOf(a.room, open, now, new Set())))
+  const ready = [...a.open.values()].filter(open => open.stage.kind === 'pending' || open.stage.kind === 'closing')
   if (!ready.length) return undefined
   if (a.count >= a.room.cap) {
     if (!a.isCapLogged) {
@@ -446,7 +368,7 @@ export async function asksCompose($: EngineInterface): Promise<{wake: AskWake, t
   const items: WakeItem[] = []
   let budget = MAX_WAKE_CHARS - 2_000
   for (const open of ready) {
-    const isClosing = stageOf(a.room, open, now, new Set()) === 'closing'
+    const isClosing = open.stage.kind === 'closing'
     const taken: Message[] = []
     const shown: string[] = []
     let answers = isClosing ? open.askedAt : undefined
@@ -468,17 +390,16 @@ export async function asksCompose($: EngineInterface): Promise<{wake: AskWake, t
       const prior = counted.get(message.author.id) ?? {who: standing + ' ' + nameLabel(message.author.name, 80) + ' (' + message.author.id + ')', count: 0}
       counted.set(message.author.id, {...prior, count: prior.count + 1})
     }
-    const heading = '\nChat thread "' + nameLabel(open.name, 100) + '" · thread ' + open.thread + (open.isGone ? '' : ' · ' + linkOf(open))
-    lines.push(open.isGone ? heading + ' · the thread was deleted on Discord; this ask is closed.'
+    const heading = '\nChat thread "' + nameLabel(open.name, 100) + '" · thread ' + open.thread + (open.reading.kind === 'gone' ? '' : ' · ' + linkOf(open))
+    lines.push(open.reading.kind === 'gone' ? heading + ' · the thread was deleted on Discord; this ask is closed.'
       : isClosing ? heading + ' · no fleet or operator reply by ' + clockOf(open.windowEnd) + '; this ask is closed. '
       + 'Later replies wake this box\'s listener only if they mention its bot; read the thread on Discord.'
       : heading + ' · asked ' + open.to.join(', ') + ' · replies route here until ' + clockOf(open.windowEnd), ...shown)
     if (counted.size) lines.push('  Not shown: ' + [...counted.values()].reduce((sum, other) => sum + other.count, 0) + ' message(s) from '
       + [...counted.values()].map(other => other.who).join(', ') + '; read the thread.')
     if (open.isGap) lines.push('  More replies came than one read returns; some are not shown. Read the thread.')
-    open.isGap = false
-    items.push({path: open.path, ...(taken.length ? {through: taken.at(-1)!.id} : {}), ...(answers ? {answers} : {}), ...(open.isGone ? {isGone: true} : {})})
-    await keepUntil($, a, open, 'submitted', now)
+    items.push({path: open.path, ...(taken.length ? {through: taken.at(-1)!.id} : {}), ...(answers ? {answers} : {}), ...(open.reading.kind === 'gone' ? {isGone: true} : {})})
+    await transition($, a, open, {...context(a, now), kind: 'wake-composed'})
   }
   if (!items.length) return undefined
   return {wake: {marker, target: await $.session.id(), items}, text: lines.join('\n').replaceAll(a.link.token, '[redacted]')}
@@ -494,23 +415,30 @@ export async function asksSettle($: EngineInterface, wake: AskWake): Promise<voi
   for (const item of wake.items) {
     const open = a.open.get(item.path)
     if (!open) continue
-    const received = open.registration.receivedThrough
-    if (item.through && (!received || isNewer(item.through, received))) {
-      const through = item.through
-      open.registration.receivedThrough = through
-      open.pending = open.pending.filter(message => isNewer(message.id, through))
-    }
-    skipOwn(a, open)
-    if (item.answers && isLater(item.answers, open.settledThrough)) open.settledThrough = item.answers
-    if (item.isGone) open.isGoneShown = true
-    if (stageOf(a.room, open, now, new Set()) === 'settled') await release($, a, open)
-    else await persist($, open)
+    await transition($, a, open, {...context(a, now), kind: 'wake-settled', item})
   }
   a.count += 1
   await save($, a)
 }
+/** Marks ownership synchronously with the wake slot, before any source's persistence can yield to another poll. */
+export const asksSubmitted = (wake: AskWake): void => {
+  for (const item of wake.items) {
+    const open = asks?.open.get(item.path)
+    if (open) Object.assign(open, nextStage(open, {kind: 'wake-submitted', item}).ask)
+  }
+}
 export async function asksChanged($: EngineInterface): Promise<void> {
-  if (asks) await save($, asks)
+  const a = asks
+  if (!a) return
+  const current = slot()
+  const items = (current.kind === 'submitted' || current.kind === 'running') && current.source === 'asks' ? (current.wake as AskWake).items : []
+  if ((current.kind === 'submitted' || current.kind === 'running') && current.source === 'asks') asksSubmitted(current.wake as AskWake)
+  const now = await $.clock.now()
+  for (const open of a.open.values()) {
+    const item = items.find(item => item.path === open.path)
+    if (!item && open.stage.kind === 'submitted') await transition($, a, open, {...context(a, now), kind: 'wake-released'})
+  }
+  await save($, a)
 }
 /** A prompt the person sent resets the loop cap. */
 export async function asksPrompted($: EngineInterface): Promise<void> {
@@ -529,15 +457,15 @@ export async function asksEnded($: EngineInterface): Promise<void> {
   const a = asks
   if (!a) return
   const current = slot()
-  try {
-    if (current.kind === 'running' && current.source === 'asks') await asksSettle($, current.wake as AskWake)
-  } finally {
-    asks = undefined
-    a.timer?.cancel()
-    a.timer = undefined
-    for (const open of [...a.open.values()]) {
-      try { await release($, a, open) } catch { $.ui.log('fleet-room: releasing the ask in thread ' + open.thread + ' failed; a file left live expires on its own.', {to: 'debug'}) }
-    }
-    await $.store.delete(keyOf(a.sessionId))
+  const shown = current.kind === 'running' && current.source === 'asks' ? (current.wake as AskWake).items : []
+  asks = undefined
+  a.timer?.cancel()
+  a.timer = undefined
+  const now = await $.clock.now()
+  for (const open of [...a.open.values()]) {
+    try {
+      await transition($, a, open, {...context(a, now), kind: 'session-end', shown: shown.find(item => item.path === open.path)})
+    } catch { $.ui.log('fleet-room: releasing the ask in thread ' + open.thread + ' failed; a file left live expires on its own.', {to: 'debug'}) }
   }
+  await $.store.delete(keyOf(a.sessionId))
 }
