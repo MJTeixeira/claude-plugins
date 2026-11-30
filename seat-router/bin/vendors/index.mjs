@@ -53,6 +53,8 @@ import { codex } from './codex.mjs'
  * @property {(view: AttemptView, dir: string, exitCode: number|undefined) => Promise<Check>} judge
  * @property {(view: AttemptView, dir: string, memo: Record<string, unknown>) => Promise<{ tokens?: number, memo?: Record<string, unknown> }>} liveTokens
  * @property {(text: string) => string|undefined} lastAction
+ * @property {(text: string) => string|undefined} [openCommand]   from the transcript's last lines, the command of a tool
+ *   call that started and has not ended
  * @property {{ file: string, line: RegExp }} [idle]   the CLI waits on nothing of its own while the seat folder's `file` ends
  *   with a line `line` matches, written no earlier than the transcript's last write
  * @typedef {VendorAdapter & {

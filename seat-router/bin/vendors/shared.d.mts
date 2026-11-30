@@ -38,4 +38,9 @@ export declare const NO_BUILD_SERVERS: {
     DOTNET_CLI_USE_MSBUILD_SERVER: string;
     UseSharedCompilation: string;
 };
+/**
+ * The command of the last tool call `stepsOf` reads as started in transcript lines `text` with no later line ending it.
+ * `stepsOf` gives an event's steps: `{ id, command }` starts one, `{ id }` ends it.
+ */
+export declare const openCommandWith: (stepsOf: any) => (text: any) => any;
 export declare const lastActionWith: (actionOf: any) => (text: any) => any;

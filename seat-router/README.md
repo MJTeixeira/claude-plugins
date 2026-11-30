@@ -509,7 +509,14 @@ A seat moves along its candidates by these rules:
   its work.
 - After 6 hours the seat starts no new attempts, and a quota wait ends and reports. A CLI still
   running continues until it finishes or the session stops it with TaskStop. No timer kills a
-  running CLI; an agy seat idling on a background task shows as stalled (see [agy](#agy)).
+  running CLI. A seat shows as stalled on its card in two cases. An agy seat idles on a background
+  task (see [agy](#agy)). Or the CLI has written nothing for 15 minutes while one of its commands
+  has started and not ended. The card then reads, for example,
+  `Stalled · no output for 84 min; command still running: npm test`. The stall clears when the CLI
+  writes again or the attempt ends. In the second case the session that launched the seat also gets
+  one message. It names the seat and the command, and says to stop the seat with TaskStop if the
+  command will never return. The session gets it again in two cases. The seat writes and then
+  hangs again. Or the session restarts while the seat still hangs. Nothing kills the CLI.
 - A seat whose every candidate failed reports that no CLI could take it, with the floor of its size
   (the size's Claude model) and the last candidate's output.
 

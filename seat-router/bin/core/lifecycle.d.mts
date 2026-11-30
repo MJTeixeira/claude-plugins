@@ -6,6 +6,8 @@ export declare const SLOT_CHECK_MS = 60000;
 export declare const DIED_RERUNS = 1;
 export declare const MAX_ADOPTIONS = 3;
 export declare const MAX_NOT_STARTED = 3;
+/** How a stall on a command that never returned starts (stallOf in io-node.mjs); the hooks match it to tell the session once. */
+export declare const HUNG_PREFIX = "no output for ";
 export type Candidate = {
     vendor: 'codex' | 'agy' | 'claude';
     model: string;

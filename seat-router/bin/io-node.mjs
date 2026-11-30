@@ -3,6 +3,7 @@ import { closeSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync,
 import { homedir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { createInterface } from 'node:readline'
+import { HUNG_PREFIX } from './core/lifecycle.mjs'
 import { claimFile, cliState, group, holdEndpoint, probe, windowsPowerShell } from './liveness.mjs'
 
 const WIN = process.platform === 'win32'
@@ -272,18 +273,25 @@ export const lines = (path, n, fromEnd) => {
   return text ? kept.map(line => line + '\n').join('') : ''
 }
 
+const HUNG_MS = 15 * 60 * 1000
+
 /**
- * The idle line a seat's CLI printed last (VendorAdapter.idle), when its transcript in seat folder `dir` has had no write
- * since; undefined otherwise.
+ * Why the seat in folder `dir` reads as stalled, or undefined: the idle line its CLI printed last (VendorAdapter.idle)
+ * when its transcript has had no write since, or the command it started (VendorAdapter.openCommand) when its transcript
+ * has had no write for HUNG_MS.
  */
-export const idleLine = (dir, adapter) => {
-  if (!adapter.idle) return undefined
-  const file = join(dir, adapter.idle.file)
-  const line = lines(file, 1, true).trim()
-  if (!adapter.idle.line.test(line)) return undefined
-  const waited = statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
-  const wrote = statSync(join(dir, adapter.transcript), { throwIfNoEntry: false })?.mtimeMs ?? 0
-  return waited >= wrote ? line : undefined
+export const stallOf = (dir, adapter, now = Date.now()) => {
+  const transcript = join(dir, adapter.transcript)
+  const wrote = statSync(transcript, { throwIfNoEntry: false })?.mtimeMs
+  if (adapter.idle) {
+    const file = join(dir, adapter.idle.file)
+    const line = lines(file, 1, true).trim()
+    const waited = statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    if (adapter.idle.line.test(line) && waited >= (wrote ?? 0)) return line
+  }
+  if (wrote === undefined || now - wrote < HUNG_MS) return undefined
+  const command = adapter.openCommand?.(lines(transcript, 200, true))
+  return command && HUNG_PREFIX + Math.floor((now - wrote) / 60_000) + ' min; command still running: ' + command
 }
 
 const grepWith = async (source, path, { parts = false, first = false } = {}) => {

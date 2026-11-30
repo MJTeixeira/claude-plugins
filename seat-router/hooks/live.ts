@@ -6,6 +6,7 @@ import { floorCandidate, formatCandidate, sizeOf } from './chain'
 import type { Size } from './chain'
 import { join, seatHome } from './layout'
 import { seatDir as seatDirOf } from '../bin/core/layout.mjs'
+import { HUNG_PREFIX } from '../bin/core/lifecycle.mjs'
 import { acceptRefused, boundSeats, deliverMail, lineage, pickSeat } from './delivery'
 import type { Initial } from './candidates'
 import { accountDirs, currentSeatConfig } from './seat-config'
@@ -30,7 +31,7 @@ type Shown = {
   status: SeatStatus
   startedAt: number
   endedAt?: number
-  // The idle line a running seat's CLI printed, with nothing written since (VendorAdapter.idle).
+  // Why the supervisor reads the running seat as stalled (stallOf in bin/io-node.mjs).
   stalled?: string
 }
 
@@ -230,6 +231,24 @@ async function settleSeat($: EngineInterface, id: string, dir: string): Promise<
   }))
 }
 
+// Seats whose hung stall the session has been told of. Module state, like delivery's: it outlives a /clear, and a
+// restarted session tells once more of a seat still hung.
+const toldHung = new Set<string>()
+
+// stallOf (bin/io-node.mjs) starts a hung command's stall with HUNG_PREFIX; agy's idle line, often brief, never has it.
+const isHung = (seat: Shown): boolean => seat.stalled?.startsWith(HUNG_PREFIX) === true
+
+async function noticeHung($: EngineInterface, shown: readonly Shown[]): Promise<void> {
+  for (const id of toldHung) if (!shown.some(seat => seat.id === id && isHung(seat))) toldHung.delete(id)
+  for (const seat of shown) {
+    if (!isHung(seat) || toldHung.has(seat.id)) continue
+    toldHung.add(seat.id)
+    // Never awaited: a submit settles once its prompt enters, which can wait behind a long turn.
+    void $.prompt.submit({ text: 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled: ' + seat.stalled + '. It keeps running. '
+      + 'Stop it with TaskStop ' + seat.id + ' if that command will never return.' }).catch(() => undefined)
+  }
+}
+
 export async function poll($: EngineInterface): Promise<void> {
   const home = await seatHome($)
   const ids = await lineage($)
@@ -245,6 +264,7 @@ export async function poll($: EngineInterface): Promise<void> {
     await settleSeat($, id, seatDirOf(home, id))
   }
   for (const id of liveTokenMemos.keys()) if (!shown.some(seat => seat.id === id)) liveTokenMemos.delete(id)
+  await noticeHung($, shown)
   const now = await $.clock.now()
   if (now - adoptedAt < ADOPT_EVERY_MS) return
   adoptedAt = now

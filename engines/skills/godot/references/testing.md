@@ -15,10 +15,8 @@ engine-test command for anything touching Godot types.
   `godot --headless --quit-after 50000 --path . -s res://addons/gdUnit4/bin/GdUnitCmdTool.gd --run-tests --continue-on-failure --report-directory ./reports`
   → JUnit XML. Read the XML totals (or a small parse script), not the raw
   engine spew — pre-digesting output is much cheaper than rereading it.
-  `--quit-after <frames>` is the hang-stop, engine-side and portable —
-  coreutils `timeout` does not exist on macOS and fails silently inside a
-  pipe. Size it generously (it bounds a hung run, it does not time the
-  suite; headless frames are cheap).
+  Size `--quit-after <frames>` generously: it bounds a hung run, it does not
+  time the suite (headless frames are cheap). Outer hang guard: SKILL.md.
 - Wrap every constructed Object in `auto_free()`; create `scene_runner()` in
   `before_test`, free it in `after_test` — otherwise orphan-node reports.
 

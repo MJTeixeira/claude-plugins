@@ -92,6 +92,23 @@ export const PYTHON_UTF8 = { PYTHONUTF8: '1' }
 // https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-use-environment-variables-in-a-build
 export const NO_BUILD_SERVERS = { MSBUILDDISABLENODEREUSE: '1', DOTNET_CLI_USE_MSBUILD_SERVER: 'false', UseSharedCompilation: 'false' }
 
+/**
+ * The command of the last tool call `stepsOf` reads as started in transcript lines `text` with no later line ending it.
+ * `stepsOf` gives an event's steps: `{ id, command }` starts one, `{ id }` ends it.
+ */
+export const openCommandWith = stepsOf => text => {
+  const open = new Map()
+  for (const line of text.split('\n')) {
+    const event = asObject(readJson(line))
+    for (const step of event ? stepsOf(event) : []) {
+      if (step.command === undefined) open.delete(step.id)
+      else open.set(step.id, step.command)
+    }
+  }
+  const command = [...open.values()].at(-1)
+  return command === undefined ? undefined : oneLine(command)
+}
+
 export const lastActionWith = actionOf => text => {
   let action
   for (const line of text.split('\n')) {

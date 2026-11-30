@@ -1,4 +1,4 @@
-import { POWERSHELL_51_NOTE, POWERSHELL_51_UNSET, PYTHON_UTF8, asObject, candidateScopes, defined, familyOfModel, fileName, guarded, join, lastActionWith, numberAt, oneLine, readJson, resetTime, textAt } from './shared.mjs'
+import { POWERSHELL_51_NOTE, POWERSHELL_51_UNSET, PYTHON_UTF8, asObject, candidateScopes, defined, familyOfModel, fileName, guarded, join, lastActionWith, numberAt, oneLine, openCommandWith, readJson, resetTime, textAt } from './shared.mjs'
 
 // In -p mode agy keeps a run open while a background task (a long run_command, a schedule
 // timer) runs and wakes the agent when it ends, so an answer given early is not the run's
@@ -168,6 +168,15 @@ const actionOf = event => {
   return name.replace(/_/g, ' ') + (path ? ' ' + fileName(path) : '')
 }
 
+const commandStepsOf = event => {
+  const step = asObject(event.step_update)
+  if (step?.step_type !== 'tool' || step.tool_name !== 'run_command') return []
+  const id = step.step_index
+  if (step.state !== 'ACTIVE') return [{ id }]
+  const command = textAt(asObject(asObject(step.tool_info)?.parameters)?.CommandLine)
+  return command === undefined ? [] : [{ id, command }]
+}
+
 const conversationOf = jsonl => {
   const event = asObject(readJson(jsonl))
   return event?.event === 'init' ? textAt(event.conversation_id) : undefined
@@ -262,4 +271,5 @@ export const agy = {
   judge,
   liveTokens,
   lastAction: lastActionWith(actionOf),
+  openCommand: openCommandWith(commandStepsOf),
 }

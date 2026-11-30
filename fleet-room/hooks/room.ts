@@ -9,6 +9,7 @@ export type Room = {
   channel: Snowflake
   operator: Snowflake | undefined
   fleet: ReadonlySet<Snowflake>
+  postsOnly: ReadonlySet<Snowflake>
   guests: ReadonlySet<Snowflake>
   wakeRole: Snowflake | undefined
   /** The home channel: the operator's messages there, and in the operator's direct messages, wake without a mention. */
@@ -42,8 +43,14 @@ export const setupOf = (options: Record<string, unknown>): Setup => {
   const idsOf = (value: unknown, label: string): Set<Snowflake> => new Set(textOf(value).split(',')
     .map(value => idOf(value.trim(), label)).filter((id): id is Snowflake => id !== undefined))
   const fleet = idsOf(options.fleet, 'Fleet list')
+  const postsOnly = idsOf(options.postsOnly, 'Posts-only list')
+  for (const id of postsOnly) fleet.add(id)
   const guests = idsOf(options.guests, 'Guest list')
-  for (const id of guests) if (fleet.delete(id)) problems.push('An id in both lists remains a guest.')
+  for (const id of guests) {
+    const droppedFleet = fleet.delete(id)
+    const droppedPostsOnly = postsOnly.delete(id)
+    if (droppedFleet || droppedPostsOnly) problems.push('An id in both lists remains a guest.')
+  }
   let home = idOf(textOf(options.homeChannel), 'Home channel')
   if (home === channel) { problems.push('The home channel is the room channel; it stays the room.'); home = undefined }
   let chat = idOf(textOf(options.chatChannel), 'Chat channel')
@@ -52,7 +59,7 @@ export const setupOf = (options: Record<string, unknown>): Setup => {
   const idle = typeof options.conversationIdleMinutes === 'number' && Number.isInteger(options.conversationIdleMinutes)
     && options.conversationIdleMinutes >= 1 && options.conversationIdleMinutes <= 10_080 ? options.conversationIdleMinutes : 120
   return { kind: 'ready', token: { file, inline }, problems, room: {
-    channel, operator: idOf(textOf(options.operator), 'Operator'), fleet, guests,
+    channel, operator: idOf(textOf(options.operator), 'Operator'), fleet, postsOnly, guests,
     wakeRole: idOf(textOf(options.wakeRole), 'Wake role'), home, chat, sessionCap, idleMs: idle * 60 * 1000,
   } }
 }
