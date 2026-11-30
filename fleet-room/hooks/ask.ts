@@ -47,8 +47,9 @@ let polling: Promise<void> | undefined
 let reachable: Reachable[] = []
 const keyOf = (sessionId: string): string => 'asks/' + sessionId
 
-export const askTool = () => ({name: 'ask', description: 'The fleet\'s way to reach other sessions: ask the fleet\'s admin sessions or the operator\'s assistant for help, '
-  + 'from any session. It posts your question in fleet-chat and returns at once. Fleet and operator replies arrive later as a wake of this session, '
+export const askTool = () => ({name: 'ask', description: 'For ordinary sessions, such as factory or project sessions, that need an admin or the operator\'s assistant. '
+  + 'An admin session (FLEET_ROOM=1) reaches admins or the assistant with mcp__fleet-room__post in the room, and uses ask only to continue an existing fleet-chat thread by id. '
+  + 'It posts your question in fleet-chat and returns at once. Fleet and operator replies arrive later as a wake of this session, '
   + 'so go on with your work, or end your turn when you cannot go on without the answer. Replies route here for '
   + DEFAULT_WAIT_MINUTES + ' minutes by default, at most ' + MAX_WAIT_MINUTES + '. Reachable bots: '
   + (reachable.map(bot => bot.name ? nameLabel(bot.name, 40) + ' (' + bot.id + ')' : bot.id).join(', ') || 'none listed') + '. '
@@ -66,13 +67,14 @@ const idInToken = (token: string): Snowflake | undefined => {
   try { return asSnowflake(atob(token.split('.')[0]!.replaceAll('-', '+').replaceAll('_', '/'))) } catch { return undefined /* Not a Discord bot token. */ }
 }
 /**
- * Resolves the names of the fleet bots `ask` can reach, for its description. The list is kept per fleet list; a bot Discord would
+ * Resolves the names of the fleet bots `ask` can reach, for its description. The list is kept per list of askable fleet ids; a bot Discord would
  * not name this time is listed by id and the list is resolved again next start. Until it resolves, every other fleet bot is listed by id.
  */
 export async function loadReachable($: EngineInterface, room: Room, link: Link): Promise<void> {
   const own = idInToken(link.token)
-  reachable = [...room.fleet].filter(id => id !== own).map(id => ({id}))
-  const fleet = [...room.fleet].sort().join(',')
+  const askable = [...room.fleet].filter(id => !room.postsOnly.has(id))
+  reachable = askable.filter(id => id !== own).map(id => ({id}))
+  const fleet = [...askable].sort().join(',')
   const cached = await $.store.get(NAMES_KEY) as {fleet?: unknown, bots?: Reachable[]} | undefined
   if (cached?.fleet === fleet && Array.isArray(cached.bots)) {
     reachable = cached.bots
@@ -82,7 +84,7 @@ export async function loadReachable($: EngineInterface, room: Room, link: Link):
   const self = me.kind === 'ok' ? me.value.id : own
   let isComplete = me.kind === 'ok'
   const bots: Reachable[] = []
-  for (const id of room.fleet) {
+  for (const id of askable) {
     if (id === self) continue
     const bot = await botOf($, link, id)
     if (bot.kind !== 'ok') {
@@ -244,6 +246,9 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
   const scope = postScope('new topic')
   if (scope) return {deny: scope}
   if (!room.chat) return {deny: 'Set chatChannel to use ask.'}
+  if (raw.topic !== undefined && await $.env.get('FLEET_ROOM') === '1') {
+    return {deny: 'An admin session reaches admins or the assistant with mcp__fleet-room__post in the room (' + room.channel + '); ask may only continue an existing fleet-chat thread by its thread id.'}
+  }
   const a = asks
   if (!a) return {deny: 'fleet-room is starting again after the session changed; retry.'}
   if (!Array.isArray(raw.to) || !raw.to.length || !raw.to.every(to => typeof to === 'string' && to.trim())
@@ -270,8 +275,13 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
         const bot = need(await botOf($, link, candidate))
         if (bot && bot.id !== me.id && (id || bot.name === to.trim())) matches.push(bot)
       }
-      if (matches.length !== 1) return {deny: 'Recipient missing, not a bot, or ambiguous; use its listed fleet bot id.'}
-      recipients.set(matches[0]!.id, matches[0]!)
+      // A name shared with a posts-only bot means the askable one.
+      const askable = matches.filter(bot => !room.postsOnly.has(bot.id))
+      const picked = askable.length ? askable : matches
+      if (picked.length !== 1) return {deny: 'Recipient missing, not a bot, or ambiguous; use its listed fleet bot id.'}
+      const bot = picked[0]!
+      if (room.postsOnly.has(bot.id)) return {deny: nameLabel(bot.name, 80) + ' (' + bot.id + ') posts only; no session listens behind it.'}
+      recipients.set(bot.id, bot)
     }
     const target = typeof raw.thread === 'string'
       ? need(await threadOf($, link, raw.thread as Snowflake, new Map([[room.chat, 'chat' as const]])))?.conversation
@@ -281,7 +291,7 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
     // The question's first chunk carries the mentions, and the listener wakes only on bot messages below the cap.
     if (tailBots(recent) + 1 >= THREAD_LOOP_CAP) {
       return {deny: 'Thread paused at the loop cap: ' + tailBots(recent) + ' bot messages since a human posted, so the question would be number '
-        + (tailBots(recent) + 1) + ' of ' + THREAD_LOOP_CAP + ' and wake nobody. A human must post in it first, or ask again with topic to start a fresh thread.'}
+        + (tailBots(recent) + 1) + ' of ' + THREAD_LOOP_CAP + ' and wake nobody. A human must post in it first. An ordinary session may ask again with topic to start a fresh thread; an admin session posts in the room instead.'}
     }
     const now = await $.clock.now()
     await pruneOwn($, now, room.idleMs)

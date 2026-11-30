@@ -1,6 +1,6 @@
 {
   "name": "fleet-room",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A Discord channel as a live room: idle remote-control sessions wake on an @mention from someone they trust and reply in the thread as their own bot; with a home channel set, the operator's messages there and the operator's direct messages wake it without a mention; a session paired with a Codex app chat in the same folder messages it and wakes on its replies; with the briefs option on, a brief file dropped in the project's private brief folder under the user's home wakes it as a prompt",
   "author": {
     "name": "Marcos Teixeira",
@@ -44,6 +44,12 @@
       "type": "string",
       "title": "Fleet ids: wake and act (comma-separated)",
       "description": "User or bot ids of the participants you trust, such as the other machines' bots and your assistant's bot. Their mentions wake this session and it may act on them.",
+      "default": ""
+    },
+    "postsOnly": {
+      "type": "string",
+      "title": "Posts-only ids: trusted, never asked (comma-separated)",
+      "description": "Bots that post but have no listening session, such as an operator's laptop bot or an alert bot. Their posts are trusted like fleet ids. ask never lists them and refuses them as recipients.",
       "default": ""
     },
     "guests": {

@@ -1,4 +1,4 @@
-import { POWERSHELL_51_NOTE, POWERSHELL_51_UNSET, PYTHON_UTF8, asObject, candidateScopes, durationName, familyOfModel, fileName, guarded, join, lastActionWith, numberAt, readJson, scriptUsage, textAt } from './shared.mjs'
+import { POWERSHELL_51_NOTE, POWERSHELL_51_UNSET, PYTHON_UTF8, asObject, candidateScopes, durationName, familyOfModel, fileName, guarded, join, lastActionWith, numberAt, openCommandWith, readJson, scriptUsage, textAt } from './shared.mjs'
 
 // codex's unelevated Windows sandbox refuses a process node starts with piped stdio (EPERM,
 // openai/codex#47868); one that inherits or ignores stdio starts, and so do
@@ -195,6 +195,14 @@ const actionOf = event => {
   return undefined
 }
 
+const commandStepsOf = event => {
+  const item = asObject(event.item)
+  if (item?.type !== 'command_execution') return []
+  const command = textAt(item.command)
+  if (event.type === 'item.completed') return [{ id: item.id }]
+  return event.type === 'item.started' && command !== undefined ? [{ id: item.id, command: shellCommand(command) }] : []
+}
+
 // codex-usage.mjs names a bucket for one model by that model's whole id (normalModelSlug): gpt-5.3-codex's is not gpt-5.3-codex-spark's.
 const SHARED = 'codex/codex'
 const scopeOfModel = model => 'codex/' + model.toLowerCase()
@@ -252,4 +260,5 @@ export const codex = {
   judge,
   liveTokens,
   lastAction: lastActionWith(actionOf),
+  openCommand: openCommandWith(commandStepsOf),
 }

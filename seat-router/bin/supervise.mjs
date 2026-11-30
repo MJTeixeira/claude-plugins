@@ -18,7 +18,7 @@ import { DEADLINE_MS, SEAT_SCHEMA, outcomeOf, reportText, step } from './core/li
 import { OWNER_GUARD_NOTE, reviewerNote } from './guard-notes.mjs'
 import * as io from './io-node.mjs'
 import {
-  attemptQuiet, attemptView, claimLock, claimSolo, endSolo, exists, held, holders, idleLine, liveEntries, outsideOf, quotaFiles, readJson, readText, seatHolders, soloHolder,
+  attemptQuiet, attemptView, claimLock, claimSolo, endSolo, exists, held, holders, liveEntries, outsideOf, quotaFiles, readJson, readText, seatHolders, soloHolder, stallOf,
 } from './io-node.mjs'
 import { MAX_ATTEMPT, claimFile, pipeName, startLauncher, taskkillTree } from './liveness.mjs'
 import { removeTree as removeTreeNow } from './remove-tree.mjs'
@@ -284,7 +284,7 @@ const main = async dir => {
 
   let quotaCheckedAt = 0
   const watch = async n => {
-    const stalled = idleLine(dir, ADAPTERS[seat.candidates[readJson(join(attemptDir(n), 'attempt.json')).index].vendor])
+    const stalled = stallOf(dir, ADAPTERS[seat.candidates[readJson(join(attemptDir(n), 'attempt.json')).index].vendor])
     // Decided from the live entry, not this supervisor's memory: one that died while the entry read stalled left it so.
     if (stalled !== readJson(liveFile(home, seat.id))?.stalled) updateLive({ stalled })
     await sleep(TICK_MS)

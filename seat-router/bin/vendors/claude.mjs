@@ -1,5 +1,5 @@
 import { fnv } from '../core/layout.mjs'
-import { PYTHON_UTF8, asObject, defined, fileName, guarded, join, lastActionWith, numberAt, oneLine, readJson, resetTime, scriptUsage, slashed, textAt } from './shared.mjs'
+import { PYTHON_UTF8, asObject, defined, fileName, guarded, join, lastActionWith, numberAt, oneLine, openCommandWith, readJson, resetTime, scriptUsage, slashed, textAt } from './shared.mjs'
 
 const CONFIG_ENV = 'CLAUDE_CONFIG_DIR'
 const SHELL_TOOLS = ['Bash', 'PowerShell']
@@ -191,6 +191,16 @@ const actionOf = event => {
   return action
 }
 
+const commandStepsOf = event => {
+  const content = asObject(event.message)?.content
+  if (!Array.isArray(content)) return []
+  return content.map(asObject).flatMap(block => {
+    if (block?.type === 'tool_result') return [{ id: block.tool_use_id }]
+    const command = block?.type === 'tool_use' && SHELL_TOOLS.includes(block.name) ? textAt(asObject(block.input)?.command) : undefined
+    return command === undefined ? [] : [{ id: block?.id, command }]
+  })
+}
+
 // A model's own bucket is named for the word that sets the model apart (`Fable 7d` is claude-fable's and fable's).
 const modelWord = model => model.toLowerCase().split(/[^a-z]+/).find(word => word && word !== 'claude') ?? model.toLowerCase()
 
@@ -256,4 +266,5 @@ export const claude = {
   judge,
   liveTokens: async (view, dir) => ({ tokens: claudeTokens(await view.read(join(dir, 'claude.jsonl'))) }),
   lastAction: lastActionWith(actionOf),
+  openCommand: openCommandWith(commandStepsOf),
 }

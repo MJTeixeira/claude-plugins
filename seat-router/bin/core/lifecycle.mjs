@@ -9,6 +9,8 @@ export const SLOT_CHECK_MS = 60_000
 export const DIED_RERUNS = 1
 export const MAX_ADOPTIONS = 3
 export const MAX_NOT_STARTED = 3
+/** How a stall on a command that never returned starts (stallOf in io-node.mjs); the hooks match it to tell the session once. */
+export const HUNG_PREFIX = 'no output for '
 
 /**
  * seat.json, written once by accept.mjs. `candidates` is the seat line's list, of the ones that can run here; `first`
