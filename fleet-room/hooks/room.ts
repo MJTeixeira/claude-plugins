@@ -14,14 +14,16 @@ export type Room = {
   /** The home channel: the operator's messages there, and in the operator's direct messages, wake without a mention. */
   home: Snowflake | undefined
   chat?: Snowflake
-  cap: number
+  sessionCap: number
   idleMs: number
 }
 export type TokenSource = { file: string | undefined, inline: string | undefined }
 export type Setup =
   | { kind: 'ready', room: Room, token: TokenSource, problems: readonly string[] }
   | { kind: 'idle', why: string }
-/** The loop cap both rooms count against: Discord bot messages since a human post, Codex messages since a human prompt. */
+/** The loop cap of bot messages in a Discord thread since a human post, fixed at 50 on every box. */
+export const THREAD_LOOP_CAP = 50
+/** The loop cap per-session pauses count against: ask reply wakes, briefs, and Codex messages since a human prompt. */
 export const capOf = (options: Record<string, unknown>): number => typeof options.loopCap === 'number' && Number.isInteger(options.loopCap)
   && options.loopCap >= 1 && options.loopCap <= 1000 ? options.loopCap : 50
 const textOf = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
@@ -46,12 +48,12 @@ export const setupOf = (options: Record<string, unknown>): Setup => {
   if (home === channel) { problems.push('The home channel is the room channel; it stays the room.'); home = undefined }
   let chat = idOf(textOf(options.chatChannel), 'Chat channel')
   if (chat === channel || (chat !== undefined && chat === home)) { problems.push('The chat channel must differ from the room and home channels.'); chat = undefined }
-  const cap = capOf(options)
+  const sessionCap = capOf(options)
   const idle = typeof options.conversationIdleMinutes === 'number' && Number.isInteger(options.conversationIdleMinutes)
     && options.conversationIdleMinutes >= 1 && options.conversationIdleMinutes <= 10_080 ? options.conversationIdleMinutes : 120
   return { kind: 'ready', token: { file, inline }, problems, room: {
     channel, operator: idOf(textOf(options.operator), 'Operator'), fleet, guests,
-    wakeRole: idOf(textOf(options.wakeRole), 'Wake role'), home, chat, cap, idleMs: idle * 60 * 1000,
+    wakeRole: idOf(textOf(options.wakeRole), 'Wake role'), home, chat, sessionCap, idleMs: idle * 60 * 1000,
   } }
 }
 
@@ -114,7 +116,7 @@ export const fold = (room: Room, me: Me, from: Checkpoint, messages: readonly Me
     const isRole = room.wakeRole !== undefined && message.roles.includes(room.wakeRole)
     const isDirect = message.mentions.includes(me.id) || isRole
     const bots = isHuman(message.author) ? 0 : before.bots + 1
-    const wakes = standing !== 'you' && standing !== 'stranger' && bots < room.cap
+    const wakes = standing !== 'you' && standing !== 'stranger' && bots < THREAD_LOOP_CAP
     const peers = new Map((before.peers ?? []).filter(peer => isFresh(peer.at)).map(peer => [peer.id, peer]))
     for (const bot of [...(message.author.isBot ? [message.author] : []), ...message.mentionedBots]) {
       if (bot.id !== me.id) { peers.delete(bot.id); peers.set(bot.id, { id: bot.id, name: bot.name, at: message.id }) }
@@ -136,8 +138,8 @@ export const tailBots = (newestFirst: readonly Message[]): number => {
   return human < 0 ? said.length : human
 }
 export const isTalkOnly = (head: Checkpoint): boolean => head.guestPosted && !head.operatorPosted
-export const capVerdict = (room: Room, _me: Me, newestFirst: readonly Message[]): { ok: true } | { ok: false, why: string } => tailBots(newestFirst) < room.cap
-  ? { ok: true } : { ok: false, why: 'Thread paused: ' + room.cap + ' bot messages since a human posted; a human must post in it first.' }
+export const capVerdict = (_room: Room, _me: Me, newestFirst: readonly Message[]): { ok: true } | { ok: false, why: string } => tailBots(newestFirst) < THREAD_LOOP_CAP
+  ? { ok: true } : { ok: false, why: 'Thread paused: ' + THREAD_LOOP_CAP + ' bot messages since a human posted; a human must post in it first.' }
 export const savedTarget = (head: Checkpoint, pending: readonly Pending[]): Checkpoint => pending[0]?.before ?? head
 export const seed = (conversationId: Snowflake, since: Snowflake, newestFirst: readonly Message[], room: Room, me: Me, pruneFloor = since): Checkpoint => {
   const cursor = [conversationId, since, pruneFloor].reduce((a, b) => isNewer(a, b) ? a : b)

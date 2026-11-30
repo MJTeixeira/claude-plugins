@@ -3,14 +3,14 @@ import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, need
 import type { Link } from './discord'
 import { briefsPrompted, resumeBriefs } from './briefs'
 import { chatsTool, humanPrompted, isCodexAvailable, pairTool, resumeLocal, sendTool } from './local'
-import { asSnowflake, capOf, capVerdict, isDmOn, setupOf, tailBots, tokenIn } from './room'
+import { asSnowflake, capOf, capVerdict, isDmOn, setupOf, tailBots, THREAD_LOOP_CAP, tokenIn } from './room'
 import type { Conversation, Room, Setup, TokenSource } from './room'
 import { answered, guard, parentsOf, postScope, registerPost, roomEnded, startWatch } from './watch'
 import { conversationEnded, targetedIn, turnEnded, turnStarted } from './wake'
 import {ask, asksEnded, asksPrompted, loadReachable, resumeAsks} from './ask'
 
 const TOOL = 'mcp__fleet-room__post'
-export const LOADED_VERSION = '0.9.4'
+export const LOADED_VERSION = '0.10.0'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',
@@ -99,10 +99,10 @@ const post = async ($: EngineInterface, config: Configured, raw: Record<string, 
     if ('refused' in target) return {deny: target.refused.replaceAll(link.token, '[redacted]')}
     const scope = postScope(target.id)
     if (scope) return {deny: scope}
-    const recent = need(await newest($, link, target.id, messages => capHistory(room.cap, messages)))
+    const recent = need(await newest($, link, target.id, messages => capHistory(THREAD_LOOP_CAP, messages)))
     const verdict = capVerdict(room, me, recent)
     if (!verdict.ok) return {deny: verdict.why}
-    const posted = need(await send($, link, target.id, raw.text, room.cap - tailBots(recent)))
+    const posted = need(await send($, link, target.id, raw.text, THREAD_LOOP_CAP - tailBots(recent)))
     await answered($, target.id)
     return {result: ((topic ? 'Started' : 'Posted to') + ' "' + target.name + '" (' + target.id + ') as ' + me.name
       + (posted.length > 1 ? ' in ' + posted.length + ' messages.' : '.')).replaceAll(link.token, '[redacted]')}
