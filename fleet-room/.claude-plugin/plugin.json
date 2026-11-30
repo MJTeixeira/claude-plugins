@@ -1,6 +1,6 @@
 {
   "name": "fleet-room",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "A Discord channel as a live room: idle remote-control sessions wake on an @mention from someone they trust and reply in the thread as their own bot; with a home channel set, the operator's messages there and the operator's direct messages wake it without a mention; a session paired with a Codex app chat in the same folder messages it and wakes on its replies; with the briefs option on, a brief file dropped in the project's private brief folder under the user's home wakes it as a prompt",
   "author": {
     "name": "Marcos Teixeira",
@@ -60,8 +60,8 @@
     },
     "loopCap": {
       "type": "number",
-      "title": "Bot messages before a thread pauses (leave at 50)",
-      "description": "Counts every bot or webhook message since the last human post. Message N pauses wakes; posting stops at N until a human posts. A paired Codex chat pauses after N messages since your last prompt.",
+      "title": "Per-session loop cap (leave at 50)",
+      "description": "Threads pause at a fixed 50 on every box. loopCap sets only the per-session pauses.",
       "default": 50,
       "min": 1,
       "max": 1000

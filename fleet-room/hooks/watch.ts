@@ -1,7 +1,7 @@
 import type { EngineInterface, Timer, ToolCallInput } from 'claude-code'
 import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, messagesAfter, need, newest, roomOf, threadOf, typing, whoAmI } from './discord'
 import type { ChannelInfo, Link, Outcome } from './discord'
-import { asSnowflake, compose, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, wakeText } from './room'
+import { asSnowflake, compose, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, THREAD_LOOP_CAP, wakeText } from './room'
 import type { Batch, Candidate, Checkpoint, Conversation, Me, Message, Pending, Place, Room, Snowflake } from './room'
 import { holdPresence } from './presence'
 import type { GatewayEvent, Presence } from './presence'
@@ -263,7 +263,7 @@ async function load($: EngineInterface, w: Watch, conversation: Conversation): P
   const floor = typeof storedFloor === 'string' ? asSnowflake(storedFloor) : undefined
   const since = conversation.place === 'home' || conversation.place === 'dm' ? w.phase.homeSince : conversation.place === 'chat' ? w.phase.chatSince : w.phase.since
   const head = cp ?? seed(conversation.id, since,
-    need(await newest($, w.link, conversation.id, messages => capHistory(w.room.cap, messages))), w.room, w.phase.me, floor)
+    need(await newest($, w.link, conversation.id, messages => capHistory(THREAD_LOOP_CAP, messages))), w.room, w.phase.me, floor)
   const conv: Conv = {conversation, head, pending: [], read: cp ? cp.read : head.cursor}
   w.convs.set(conversation.id, conv)
   if (!cp) await $.store.set(checkpointKey(w, w.phase.me.id, conversation.id), {...head, name: conversation.name, place: conversation.place, read: head.cursor})

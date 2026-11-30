@@ -1,7 +1,7 @@
 import type {EngineInterface, Timer} from 'claude-code'
 import {botOf, capHistory, chatOf, DiscordFailure, messagesAfter, need, newest, roomOf, send, startThread, threadOf, whoAmI} from './discord'
 import type {Link} from './discord'
-import {asSnowflake, bodyOf, capVerdict, isNewer, justBefore, MAX_PER_THREAD, MAX_WAKE_CHARS, nameLabel, rowCost, standingOf, tailBots} from './room'
+import {asSnowflake, bodyOf, isNewer, justBefore, MAX_PER_THREAD, MAX_WAKE_CHARS, nameLabel, rowCost, standingOf, tailBots, THREAD_LOOP_CAP} from './room'
 import type {Me, Message, Room, Snowflake} from './room'
 import {GRACE_MS, isShown, nextStage, readsReplies} from './ask-stage'
 import type {AskEvent, AskState, WakeItem} from './ask-stage'
@@ -277,9 +277,12 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
       ? need(await threadOf($, link, raw.thread as Snowflake, new Map([[room.chat, 'chat' as const]])))?.conversation
       : need(await startThread($, link, room.chat, (raw.topic as string).trim(), 'chat'))
     if (!target) return {deny: 'That id is not a fleet-chat thread.'}
-    const recent = need(await newest($, link, target.id, messages => capHistory(room.cap, messages)))
-    const verdict = capVerdict(room, me, recent)
-    if (!verdict.ok) return {deny: verdict.why}
+    const recent = need(await newest($, link, target.id, messages => capHistory(THREAD_LOOP_CAP, messages)))
+    // The question's first chunk carries the mentions, and the listener wakes only on bot messages below the cap.
+    if (tailBots(recent) + 1 >= THREAD_LOOP_CAP) {
+      return {deny: 'Thread paused at the loop cap: ' + tailBots(recent) + ' bot messages since a human posted, so the question would be number '
+        + (tailBots(recent) + 1) + ' of ' + THREAD_LOOP_CAP + ' and wake nobody. A human must post in it first, or ask again with topic to start a fresh thread.'}
+    }
     const now = await $.clock.now()
     await pruneOwn($, now, room.idleMs)
     const windowEnd = now + Number(raw.waitMinutes ?? DEFAULT_WAIT_MINUTES) * 60 * 1000
@@ -299,7 +302,7 @@ export async function ask($: EngineInterface, room: Room, link: Link, raw: Recor
       await persist($, open)
     }
     const posted = need(await send($, link, target.id, open.registration.asker + ' @ ' + nameLabel(me.name, 80) + ':\n'
-      + [...recipients.keys()].map(id => '<@' + id + '>').join(' ') + '\n' + raw.question, room.cap - tailBots(recent), [...recipients.keys()]))
+      + [...recipients.keys()].map(id => '<@' + id + '>').join(' ') + '\n' + raw.question, THREAD_LOOP_CAP - tailBots(recent), [...recipients.keys()]))
     // The first chunk carries the mentions, so a reply may come before the last chunk is posted.
     await transition($, a, open, {...context(a, now), kind: 'question-posted', askedAt: posted[0] ?? open.askedAt})
     unposted = undefined
@@ -354,10 +357,10 @@ export async function asksCompose($: EngineInterface): Promise<{wake: AskWake, t
   const now = await $.clock.now()
   const ready = [...a.open.values()].filter(open => open.stage.kind === 'pending' || open.stage.kind === 'closing')
   if (!ready.length) return undefined
-  if (a.count >= a.room.cap) {
+  if (a.count >= a.room.sessionCap) {
     if (!a.isCapLogged) {
       a.isCapLogged = true
-      $.ui.log('fleet-room: ask reply wakes paused after ' + a.room.cap + ' since your last prompt; send a prompt to resume.')
+      $.ui.log('fleet-room: ask reply wakes paused after ' + a.room.sessionCap + ' since your last prompt; send a prompt to resume.')
     }
     return undefined
   }
