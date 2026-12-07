@@ -58,7 +58,9 @@ The explicit form runs the named model on that CLI at that effort. The effort al
 first even while its quota is busy. When it is out of quota or fails, the seat moves to the other
 models of the same family in that size, each at the line's effort. So
 `seat: agy claude-opus-5-5 high reviewer` can fall back to Claude on the session's account, never
-to codex. agy runs an effort above `high` at `high`.
+to codex. A model runs at the line's effort when its CLI lists that effort for it, else at the
+nearest lower one listed: `seat: agy gemini-4-carbon xhigh reviewer` runs Carbon at `high`, which is
+the highest effort agy lists for it.
 
 The optional last word is a job, which names the kind of work and can limit and order the
 candidates. See [Jobs](#jobs).
@@ -94,10 +96,23 @@ session's environment would outrank the account's login, so the seat runs withou
 ## How the mod picks a model
 
 Each size has a list of candidates. With the shipped `auto` setting, a size tries codex's default
-model, agy's Gemini Flash and Argon, Claude on the session's account, and then agy's Claude, each at
+model, every Gemini model agy lists, Claude on the session's account, and then agy's Claude, each at
 the size's effort as far as the model takes it. The codex and agy models are the ones each CLI
-reports when the session starts. `/seats setup` names each size's list, and the session's system
-prompt lists them too.
+reports when the session starts. agy's orchestrator presets have no effort levels, so auto never
+picks them. `/seats setup` names each size's list, and the session's system prompt lists them too.
+
+The Gemini models go in the order of their role in agy's `/model` table, read from the role word in
+the model's name:
+
+| Size | Order |
+| --- | --- |
+| light | Hydrogen (fast), Neon (balanced), Carbon (flagship) |
+| standard | Neon, Carbon, Hydrogen |
+| heavy | Carbon, Neon, Hydrogen |
+
+A Gemini model whose name has none of these words goes after them, in the order agy lists it, so a
+renamed model still runs. When agy lists its models but none of them is a Gemini model, the seats
+pane says so.
 
 A model's family comes from its name, whichever CLI serves it, so agy's `claude-opus-5-5` counts
 as Claude.
@@ -124,9 +139,10 @@ rules, with quota as it stands at that moment.
 The mod keeps a state for each quota scope. A scope is one vendor bucket:
 
 - codex has one scope for the account, plus a model's own bucket where codex reports one.
-- agy's Gemini models draw on its Gemini bucket. Argon draws on its own bucket where agy lists one,
-  and on Gemini's elsewhere. agy's Claude and GPT-OSS models draw on its third-party bucket. A
-  bucket that agy marks disabled counts for nothing.
+- agy's Gemini models draw on its Gemini bucket, and its Claude and GPT-OSS models on its
+  third-party bucket. A group's bucket id is `<group>-<window>`, such as `gemini-5h`. A bucket for
+  one model alone, such as agy 1.4's `gemini-argon-wtu-weekly`, and a bucket that agy marks
+  disabled count for nothing.
 - Each Claude account has one scope, named by a short hash of its config folder, plus a model's
   own cap, such as Fable's weekly window.
 
@@ -477,7 +493,8 @@ and the subagents (nested ones included) and workflow agents Claude Code starts 
 second line opens with how the agent was started, `seat`, `subagent` or `workflow`; a subagent's or
 workflow agent's card has a dashed frame and the Claude crab in its native purple colour. Opening it prints
 one chat line, "Seats pane opened." Below the cards, the pane shows only this conversation's
-undelivered reports, jobs-setting problems, failed quota reads, and branch-protection read errors
+undelivered reports, jobs-setting problems, failed quota reads, a line when agy lists no Gemini
+model for auto, and branch-protection read errors
 that may also block a seat using GitHub (a folder without a GitHub remote shows no protection line). Chat adds lines only for jobs-setting problems and failed
 quota reads that need attention. `/seats setup` still configures the plugin.
 

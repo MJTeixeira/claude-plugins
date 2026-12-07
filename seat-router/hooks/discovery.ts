@@ -52,6 +52,11 @@ function accountUsage($: EngineInterface, dir: string): ReturnType<EngineInterfa
   return runTool($, usage.run, { timeoutMs: 60_000, env: account.env(dir) }, account.args)
 }
 
+// The models the CLIs reported this session, without asking them: a render may only read state.
+export async function knownModels($: EngineInterface): Promise<CliModels> {
+  return await read($, modelsState) ?? {}
+}
+
 // The models each installed CLI reports, asked once a session; a CLI that cannot answer offers none.
 export async function cliModels($: EngineInterface): Promise<CliModels> {
   const known = await read($, modelsState)

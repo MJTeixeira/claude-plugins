@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import type { SeatVendor } from '../types/index'
 import { FACTS } from '../bin/vendors/index.mjs'
-import { accountCandidate, autoCandidates, familyOf, isAuto, parseCandidates, sizeOf } from './chain'
+import { accountCandidate, autoCandidates, familyOf, fitEffort, isAuto, parseCandidates, sizeOf } from './chain'
 import type { Candidate, Size } from './chain'
 import { candidateSet } from '../bin/core/policy.mjs'
 import { cliModels, installedVendors } from './discovery'
@@ -20,10 +20,11 @@ export type QuotaState = 'free' | 'unknown' | 'busy' | 'out'
  */
 export type Initial = { chain: Candidate[], position: number, trail: string[], scopes: string[][], ranked: QuotaState[], pinned: boolean, firstRanks: number[] }
 
-/** A size's candidates: built from the CLIs' models when its setting is `auto`, else the listed ones. */
+/** A size's candidates: built from the CLIs' models when its setting is `auto`, else the listed ones at efforts their CLIs list. */
 export async function sizeCandidates($: EngineInterface, size: Size): Promise<Candidate[]> {
   const setting = currentSeatConfig().sizes[size]
-  return isAuto(setting) ? autoCandidates(size, await cliModels($)) : parseCandidates(setting)
+  const models = await cliModels($)
+  return isAuto(setting) ? autoCandidates(size, models) : parseCandidates(setting).map(candidate => fitEffort(candidate, models))
 }
 
 const sameCandidate = (a: Candidate, b: Candidate): boolean => a.vendor === b.vendor && a.model === b.model
@@ -34,8 +35,10 @@ export async function seatCandidates($: EngineInterface, marker: Marker): Promis
   const choose = (want: { size: Size, filter?: Match, named?: Candidate }, base: Candidate[]): CandidateSet =>
     candidateSet({ job: marker.job, ...want }, base, currentSeatConfig().jobs.policies, FACTS) as CandidateSet
   if ('vendor' in marker) {
-    const named = { vendor: marker.vendor, model: marker.model, effort: marker.effort }
-    const fallbacks = usable(await sizeCandidates($, sizeOf(marker.effort))).map(candidate => candidate.effort ? { ...candidate, effort: marker.effort } : candidate)
+    const models = await cliModels($)
+    const named = fitEffort({ vendor: marker.vendor, model: marker.model, effort: marker.effort }, models)
+    const fallbacks = usable(await sizeCandidates($, sizeOf(marker.effort)))
+      .map(candidate => candidate.effort ? fitEffort({ ...candidate, effort: marker.effort }, models) : candidate)
     return choose({ size: sizeOf(marker.effort), filter: { family: familyOf(named) }, named }, [named, ...fallbacks.filter(candidate => !sameCandidate(candidate, named))])
   }
   const list = usable(await sizeCandidates($, marker.size))

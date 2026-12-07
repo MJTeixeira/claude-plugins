@@ -1,7 +1,7 @@
 {
   "name": "fleet-room",
-  "version": "0.11.0",
-  "description": "A Discord channel as a live room: idle remote-control sessions wake on an @mention from someone they trust and reply in the thread as their own bot; with a home channel set, the operator's messages there and the operator's direct messages wake it without a mention; a session paired with a Codex app chat in the same folder messages it and wakes on its replies; with the briefs option on, a brief file dropped in the project's private brief folder under the user's home wakes it as a prompt",
+  "version": "0.12.0",
+  "description": "A Discord channel as a live room: idle remote-control sessions wake on an @mention from someone they trust and reply in the thread as their own bot; with a home channel set, the operator's messages there and the operator's direct messages wake it without a mention; a session paired with a Codex app chat in the same folder messages it and wakes on its replies; with the briefs option on, a brief file dropped in the project's private brief folder under the user's home wakes it as a prompt; a bin helper run by a timer on one box watches for asks between bots that go unanswered, nudges at 30 minutes and escalates at 2 hours",
   "author": {
     "name": "Marcos Teixeira",
     "url": "https://github.com/MJTeixeira"
