@@ -156,7 +156,7 @@ export const attempts = fx => {
       ...rest, text: ending.text || (ending.kind === 'not-started' ? '' : partialOutput(candidate)), ...(left || held(found) ? { left: true } : {}),
       ...(notes.length ? { note: notes.join(' ') } : {}),
     }))
-    fx.updateLive({ solo: false, stalled: undefined })
+    fx.updateLive({ solo: false, stalled: undefined, stalledAt: undefined })
   }
 
   const judge = async n => {

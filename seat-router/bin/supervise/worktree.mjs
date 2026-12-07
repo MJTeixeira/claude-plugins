@@ -1,7 +1,7 @@
 // A worktree seat's worktree, as its supervisor makes, probes and releases it.
 import { join } from 'node:path'
-import { exists, held } from '../io-node.mjs'
-import { worktreeRelease } from '../worktree.mjs'
+import { exists, held, readJson } from '../io-node.mjs'
+import { worktreeLetGo, worktreeRelease } from '../worktree.mjs'
 
 export const NO_WORK_BRANCH = 'Branch: none, the seat committed nothing past its base'
 
@@ -40,9 +40,9 @@ export const worktrees = fx => {
 
   const hasBranch = async name => (await git(['rev-parse', '--verify', '--quiet', 'refs/heads/' + name])).exitCode === 0
 
-  /** How many commits local branch `name` has past the seat's base, undefined when git cannot count them. */
-  const pastBase = async name => {
-    const counted = await git(['rev-list', '--count', seat.baseSha + '..refs/heads/' + name, '--'])
+  /** How many commits `ref` has past the seat's base, undefined when git cannot count them. */
+  const pastBase = async ref => {
+    const counted = await git(['rev-list', '--count', seat.baseSha + '..' + ref, '--'])
     return counted.exitCode === 0 ? Number(counted.stdout.trim()) : undefined
   }
 
@@ -55,14 +55,33 @@ export const worktrees = fx => {
   /**
    * Where an owner's committed work is once its worktree, last on branch `head`, is settled (`kept` when it stays): its own
    * `seat/<id>` when that has commits past the base (or git cannot tell) or the kept worktree is on it, else `head` when
-   * that has commits past the base, else nowhere. An own branch with nothing past the base is deleted locally when another
-   * ref reaches its tip; no remote branch is touched.
+   * that has commits past the base, else a branch at the saved final commit `sha`, else nowhere.
+   * An own branch with nothing past the base is deleted locally when another ref reaches its tip; no remote branch is touched.
    */
-  const ownerBranch = async (head, kept) => {
+  const ownerBranch = async (head, kept, sha) => {
     const has = await hasBranch(branch)
-    if ((has ? await pastBase(branch) : 0) !== 0 || (kept && head === branch)) return branch
+    if ((has ? await pastBase('refs/heads/' + branch) : 0) !== 0 || (kept && head === branch)) return branch
     if (has && await reachedElsewhere(branch)) await git(['branch', '-D', branch])
-    return head !== undefined && (await pastBase(head) ?? 0) > 0 ? head : undefined
+    if (head !== undefined && head !== branch && (await pastBase('refs/heads/' + head)) !== 0) return head
+    if (sha === undefined || (await pastBase(sha)) === 0) return undefined
+    const refs = await git(['for-each-ref', '--points-at', sha, '--format=%(refname) %(symref)', 'refs/heads/', 'refs/remotes/'])
+    if (refs.exitCode !== 0) return undefined
+    const ref = refs.stdout.split('\n').find(line => line.trim() && !line.trim().includes(' '))?.trim()
+    return ref?.replace(/^refs\/heads\//, '').replace(/^refs\/remotes\/[^/]+\//, '')
+  }
+
+  /** @param {{ head?: string, sha?: string, commits?: string[] }} [final] the worktree's last HEAD, saved before removal */
+  const ownerLine = async ({ head, sha, commits = [] } = {}) => {
+    const work = await ownerBranch(head, false, sha)
+    if (work !== undefined) return 'Branch: ' + work
+    let committed
+    for (const tip of new Set([sha, ...commits].filter(Boolean))) {
+      if ((await pastBase(tip)) === 0) continue
+      committed ??= tip
+      const found = await ownerBranch(undefined, false, tip)
+      if (found !== undefined) return 'Branch: ' + found
+    }
+    return committed === undefined ? NO_WORK_BRANCH : 'Commit: ' + committed + ' (no branch found)'
   }
 
   /** Removes or keeps the seat's worktree and settles its branch; returns the report's line about them, if any. */
@@ -72,6 +91,15 @@ export const worktrees = fx => {
     else if (exists(join(tree, '.git'))) {
       const symbolic = seat.tier === 'owner' ? await git(['-C', tree, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : undefined
       const head = symbolic?.exitCode === 0 ? symbolic.stdout.trim() : undefined
+      const tip = seat.tier === 'owner' ? await git(['-C', tree, 'rev-parse', '--verify', 'HEAD']) : undefined
+      const log = seat.tier === 'owner' ? await git(['-C', tree, 'reflog', 'show', '--format=%H%x00%gs', 'HEAD']) : undefined
+      const commits = log?.exitCode === 0 ? log.stdout.split('\n').flatMap(line => {
+        const [sha, action] = line.split('\0')
+        return /^commit(?: \([^)]+\))?:/.test(action ?? '') ? [sha] : []
+      }) : []
+      const finalHead = { head, sha: tip?.exitCode === 0 ? tip.stdout.trim() : undefined, commits }
+      // Removal destroys HEAD and its reflog, including commits made before switching back to an empty branch.
+      if (seat.tier === 'owner') fx.writeAtomic(join(dir, 'worktree-head.json'), JSON.stringify(finalHead))
       const release = await worktreeRelease(git, tree, seat)
       let keep = release.keep
       if (!keep && (await git(['worktree', 'remove', ...release.flags, tree])).exitCode !== 0) {
@@ -82,22 +110,22 @@ export const worktrees = fx => {
         }
       }
       if (keep) {
+        // A kept worktree holds no branch: its parent may delete or check out the branch the seat was on.
+        const letGo = await worktreeLetGo(git, tree)
         await ownerBranch(head, true)
-        const commit = head === undefined ? await git(['-C', tree, 'rev-parse', '--short', 'HEAD']) : undefined
-        const on = head ?? 'detached HEAD' + (commit?.exitCode === 0 ? ' ' + commit.stdout.trim() : '')
-        return 'Worktree: ' + on + ' at ' + tree + ' (kept: ' + keep + ')'
+        const commit = await git(['-C', tree, 'rev-parse', '--short', 'HEAD'])
+        const on = 'detached HEAD' + (commit.exitCode === 0 ? ' ' + commit.stdout.trim() : '')
+        return 'Worktree: ' + on + ' at ' + tree + ' (kept: ' + keep + (letGo ? '; it no longer holds ' + letGo : '') + ')'
       }
       if (seat.tier === 'owner') {
-        const work = await ownerBranch(head, false)
-        return (work === undefined ? NO_WORK_BRANCH : 'Branch: ' + work) + ' (its worktree was removed)'
+        return await ownerLine(finalHead) + ' (its worktree was removed)'
       }
     }
     if (seat.tier === 'reviewer') {
       if (await hasBranch(branch)) await git(['branch', '-D', branch])
       return undefined
     }
-    const work = await ownerBranch(undefined, false)
-    return work === undefined ? NO_WORK_BRANCH : 'Branch: ' + work
+    return ownerLine(readJson(join(dir, 'worktree-head.json')))
   }
 
   return { ready, worktree, probeOwner, ownerBranch, releaseWorktree }

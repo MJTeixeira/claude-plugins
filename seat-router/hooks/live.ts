@@ -31,8 +31,9 @@ type Shown = {
   status: SeatStatus
   startedAt: number
   endedAt?: number
-  // Why the supervisor reads the running seat as stalled (stallOf in bin/io-node.mjs).
+  // Why the supervisor reads the seat as not making progress, and when that state began.
   stalled?: string
+  stalledAt?: number
 }
 
 type Activity = { steps: number, lastAction?: string }
@@ -150,6 +151,7 @@ type LiveEntry = {
   account?: string
   solo?: boolean
   stalled?: string
+  stalledAt?: number
 }
 
 async function listNames($: EngineInterface, dir: string): Promise<string[]> {
@@ -231,21 +233,47 @@ async function settleSeat($: EngineInterface, id: string, dir: string): Promise<
   }))
 }
 
-// Seats whose hung stall the session has been told of. Module state, like delivery's: it outlives a /clear, and a
-// restarted session tells once more of a seat still hung.
-const toldHung = new Set<string>()
+const WAIT_NOTICE_MS = 5 * 60 * 1000
+const REPEAT_NOTICE_MS = 30 * 60 * 1000
 
-// stallOf (bin/io-node.mjs) starts a hung command's stall with HUNG_PREFIX; agy's idle line, often brief, never has it.
-const isHung = (seat: Shown): boolean => seat.stalled?.startsWith(HUNG_PREFIX) === true
+type StallNotice = { key: string, since: number, nextAt: number, gap: number }
 
-async function noticeHung($: EngineInterface, shown: readonly Shown[]): Promise<void> {
-  for (const id of toldHung) if (!shown.some(seat => seat.id === id && isHung(seat))) toldHung.delete(id)
+// Per-seat stall notice state. Module state, like delivery's: it outlives a /clear, and a restarted session tells once
+// more of a seat still stalled.
+const stallNotices = new Map<string, StallNotice>()
+
+const stallText = (seat: Shown): string | undefined =>
+  seat.stalled ?? (seat.status === 'waiting' ? 'waiting for quota reset' : undefined)
+
+const stallKey = (stall: string): string => stall.startsWith(HUNG_PREFIX) ? HUNG_PREFIX : stall
+
+async function noticeStalled($: EngineInterface, shown: readonly Shown[], now: number): Promise<void> {
+  for (const id of stallNotices.keys()) {
+    const seat = shown.find(entry => entry.id === id)
+    if (!seat || stallText(seat) === undefined) stallNotices.delete(id)
+  }
   for (const seat of shown) {
-    if (!isHung(seat) || toldHung.has(seat.id)) continue
-    toldHung.add(seat.id)
+    const stall = stallText(seat)
+    if (stall === undefined) continue
+    const key = stallKey(stall)
+    const hung = stall.startsWith(HUNG_PREFIX)
+    let entry = stallNotices.get(seat.id)
+    if (!entry || entry.key !== key) {
+      const since = seat.stalledAt ?? now
+      entry = { key, since, nextAt: hung ? now : since + WAIT_NOTICE_MS, gap: REPEAT_NOTICE_MS }
+      stallNotices.set(seat.id, entry)
+    }
+    if (now < entry.nextAt) continue
+    const minutes = Math.max(1, Math.floor((now - entry.since) / 60_000))
+    const text = hung
+      ? 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled: ' + stall + '. It keeps running. '
+        + 'Stop it with TaskStop ' + seat.id + ' if that command will never return.'
+      : 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled (' + minutes + ' min): ' + stall + '. '
+        + 'Stop it with TaskStop ' + seat.id + ' if you do not want to wait.'
+    entry.nextAt = now + entry.gap
+    entry.gap *= 2
     // Never awaited: a submit settles once its prompt enters, which can wait behind a long turn.
-    void $.prompt.submit({ text: 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled: ' + seat.stalled + '. It keeps running. '
-      + 'Stop it with TaskStop ' + seat.id + ' if that command will never return.' }).catch(() => undefined)
+    void $.prompt.submit({ text }).catch(() => undefined)
   }
 }
 
@@ -264,8 +292,8 @@ export async function poll($: EngineInterface): Promise<void> {
     await settleSeat($, id, seatDirOf(home, id))
   }
   for (const id of liveTokenMemos.keys()) if (!shown.some(seat => seat.id === id)) liveTokenMemos.delete(id)
-  await noticeHung($, shown)
   const now = await $.clock.now()
+  await noticeStalled($, shown, now)
   if (now - adoptedAt < ADOPT_EVERY_MS) return
   adoptedAt = now
   await $.process.run(['node', join($.plugin.root, 'bin', 'adopt.mjs'), home], { timeoutMs: 60_000 })

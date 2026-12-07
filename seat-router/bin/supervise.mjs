@@ -14,7 +14,7 @@ import { command } from './command.mjs'
 import { ADAPTERS, NO_BUILD_SERVERS, familyOf, guarded as runsGuarded } from './vendors/index.mjs'
 import { claimOf, deliveryFile, liveFile, mailDir, outcomeFile } from './core/layout.mjs'
 import { RULES, merge, stateOf, withObservations } from './core/ledger.mjs'
-import { DEADLINE_MS, SEAT_SCHEMA, outcomeOf, reportText, step } from './core/lifecycle.mjs'
+import { DEADLINE_MS, HUNG_PREFIX, SEAT_SCHEMA, outcomeOf, reportText, step } from './core/lifecycle.mjs'
 import { OWNER_GUARD_NOTE, reviewerNote } from './guard-notes.mjs'
 import * as io from './io-node.mjs'
 import {
@@ -247,7 +247,7 @@ const main = async dir => {
     }
     writeAtomic(join(folder, 'attempt.json'), JSON.stringify({ n, index, startedAt: Date.now(), rankedAs: tree.quota?.[index]?.state ?? 'unknown',
       ...(resume === undefined ? {} : { resume }), ...(rerun ? { rerun: true } : {}), ...(WIN ? { pipe: pipeName() } : {}) }))
-    updateLive({ status: 'running', vendor: candidate.vendor, model: candidate.model, effort: candidate.effort, account: candidate.account, solo: solo(candidate), attemptAt: Date.now() })
+    updateLive({ status: 'running', vendor: candidate.vendor, model: candidate.model, effort: candidate.effort, account: candidate.account, solo: solo(candidate), attemptAt: Date.now(), stalled: undefined, stalledAt: undefined })
     const adapter = ADAPTERS[candidate.vendor]
     const isOwner = seat.tier === 'owner'
     const main = !isOwner && guarded ? await mainCheckouts() : []
@@ -285,8 +285,13 @@ const main = async dir => {
   let quotaCheckedAt = 0
   const watch = async n => {
     const stalled = stallOf(dir, ADAPTERS[seat.candidates[readJson(join(attemptDir(n), 'attempt.json')).index].vendor])
+    const current = readJson(liveFile(home, seat.id))
     // Decided from the live entry, not this supervisor's memory: one that died while the entry read stalled left it so.
-    if (stalled !== readJson(liveFile(home, seat.id))?.stalled) updateLive({ stalled })
+    if (stalled !== current?.stalled) {
+      const same = stalled !== undefined && current?.stalled !== undefined
+        && (stalled.startsWith(HUNG_PREFIX) ? current.stalled.startsWith(HUNG_PREFIX) : stalled === current.stalled)
+      updateLive({ stalled, stalledAt: stalled === undefined ? undefined : same && typeof current.stalledAt === 'number' ? current.stalledAt : Date.now() })
+    }
     await sleep(TICK_MS)
     if (Date.now() - quotaCheckedAt < QUOTA_CHECK_MS) return
     quotaCheckedAt = Date.now()
@@ -314,11 +319,20 @@ const main = async dir => {
     return names.some(name => name === seat.id || claimOf(name)?.id === seat.id) || exists(deliveryFile(home, seat.id))
   }
 
+  const WAIT_STALL = { quota: 'waiting for quota reset', slot: 'waiting for the Claude slot' }
+
   const wait = async ({ until, why }) => {
     const from = Date.now()
-    updateLive({ status: why === 'quota' || why === 'slot' ? 'waiting' : 'running' })
+    const waiting = why === 'quota' || why === 'slot'
+    const status = waiting ? 'waiting' : 'running'
+    const stalled = WAIT_STALL[why]
+    const current = readJson(liveFile(home, seat.id))
+    const stalledAt = stalled === undefined ? undefined : current?.stalled === stalled && typeof current?.stalledAt === 'number' ? current.stalledAt : from
+    if (current?.status !== status || current?.stalled !== stalled || current?.stalledAt !== stalledAt) {
+      updateLive({ status, stalled, stalledAt })
+    }
     await sleep(Math.min(until - from, TICK_MS))
-    if (why !== 'quota' && why !== 'slot') return
+    if (!waiting) return
     const waits = readJson(join(dir, 'waits.json')) ?? {}
     writeAtomic(join(dir, 'waits.json'), JSON.stringify({ ...waits, [why]: (waits[why] ?? 0) + Date.now() - from }))
   }

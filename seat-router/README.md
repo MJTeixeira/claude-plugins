@@ -526,14 +526,17 @@ A seat moves along its candidates by these rules:
   its work.
 - After 6 hours the seat starts no new attempts, and a quota wait ends and reports. A CLI still
   running continues until it finishes or the session stops it with TaskStop. No timer kills a
-  running CLI. A seat shows as stalled on its card in two cases. An agy seat idles on a background
-  task (see [agy](#agy)). Or the CLI has written nothing for 15 minutes while one of its commands
-  has started and not ended. The card then reads, for example,
-  `Stalled · no output for 84 min; command still running: npm test`. The stall clears when the CLI
-  writes again or the attempt ends. In the second case the session that launched the seat also gets
-  one message. It names the seat and the command, and says to stop the seat with TaskStop if the
-  command will never return. The session gets it again in two cases. The seat writes and then
-  hangs again. Or the session restarts while the seat still hangs. Nothing kills the CLI.
+  running CLI. A seat shows as stalled on its card whenever it is not making progress: while it
+  waits for a quota reset or the Windows Claude slot, while an agy seat idles on a background task
+  (see [agy](#agy)), or when the CLI has written nothing for 15 minutes while one of its commands
+  has started and not ended (for example,
+  `Stalled · no output for 84 min; command still running: npm test`). The stall clears when the seat
+  resumes, writes again or ends. Each such state also sends the launching session a message naming
+  the seat, the state and how long it has lasted, and telling it to stop the seat with TaskStop if
+  it does not want to wait: after 5 minutes for a quota/slot wait or an agy background-task idle,
+  and at 15 minutes for a silent command. If the stall persists, it messages again after 30 minutes
+  and then at doubling intervals (60 min, 120 min, ...), and also if the seat recovers and stalls
+  again or the session restarts while the seat is still stalled. Nothing kills the CLI.
 - A seat whose every candidate failed reports that no CLI could take it, with the floor of its size
   (the size's Claude model) and the last candidate's output.
 
@@ -546,15 +549,22 @@ gone when the report arrives.
 
 When a seat finishes, the mod removes its worktree. A reviewer's goes whatever is in it, since a
 reviewer's work is its report. An owner's with uncommitted changes, untracked files, unpushed
-commits or submodule changes stays, and the report names it, the branch it is on (or its detached
-commit) and the first
-three paths that keep it, with a count of the rest; ignored build output does not keep it. A
+commits or submodule changes stays; ignored build output does not keep it. A commit that a
+remote-tracking branch, or a local branch other than the one the worktree is on, holds is not
+unpushed. A kept worktree is detached at its commit, so it holds no branch: you can delete or check
+out the branch it was on, and its files and commits stay in it. The report names the kept
+worktree, its commit, the branch it let go and the first three paths that keep it, with a count of
+the rest. This holds however the seat ended: answered, stopped, out of quota or crashed. A
 reviewer's `seat/<id>` branch goes with its worktree. An owner's `seat/<id>` branch stays when it
 has commits past the commit the seat started from, and the report names it. Without such commits
 it is deleted from your repository (never from a remote) when another local or remote-tracking
-branch holds its commit, and the report names instead the branch
-the worktree was last on, when that one has commits past the start, or says the seat committed
-nothing past its base. The mod keeps a worktree while a
+branch holds its commit. The report then names the branch the worktree was last on when that
+one has commits past the start. Before removal the mod saves the final branch, commit and commits
+recorded in its HEAD reflog, so a supervisor restart or switching back to an empty branch does not
+lose the work. If the last branch has no work, the report looks for a local or remote-tracking
+branch at a recorded commit past the start, or gives the commit SHA when no branch is found.
+With no commits past the start, it says the seat committed nothing past its base.
+The mod keeps a worktree while a
 process still uses it, and the report names those processes. A seat run again keeps each earlier
 attempt's logs in its folder, numbered (`agy.1.jsonl`, `agy.1.err`, `final.1.md`).
 
@@ -595,7 +605,7 @@ the seat.
 
 When a session starts, the mod sweeps finished worktrees after one day and seat folders after
 seven days. It keeps a worktree with changes, non-ignored untracked files, unpushed commits or
-submodule changes, a seat that a process still uses, and a seat whose
+submodule changes, detached so that it holds no branch, a seat that a process still uses, and a seat whose
 worktree or branch git could not remove, which it tries again next time. An owner's `seat/<id>`
 branch stays. The home also keeps a record of how each seat ended (`outcomes/`) and of each
 delivery (`deliveries/`), lineage and mail records for 60 days. Mail is dropped earlier when its
@@ -631,5 +641,5 @@ A refused Agent call runs nothing, on Claude or anywhere else. Each refusal star
 
 ## How a release is checked
 
-A seat-router version publishes only after CI passed on its exact content, on Linux and on a hosted
-Windows runner, and after the Mac smoke run with the real CLIs passed on the same seat-router content.
+A seat-router version publishes only after CI passed on its exact content (on a self-hosted Linux
+runner). The seat-router smoke with the real CLIs is an optional check, not a publish gate. CODING_STANDARDS.md rule 8 holds the rule and its reasons.
