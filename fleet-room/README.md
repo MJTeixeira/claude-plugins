@@ -305,6 +305,73 @@ keymaker only checks that the key's rc unit is active, so fleet-room owns livene
 
 **`/clear`, `/resume`, restarts and hot reload.** A `/clear` or an in-process `/resume` moves the loop count and the lease to the new session. Do not follow ids across that hand-over: the task's conversation is gone, and a brief for the old id must never reach the next session. fleet-room matches only the current `$.session.id()`, read fresh at each poll. A targeted brief whose turn was running at `/clear` was delivered to that conversation and is archived once. A targeted brief submitted before `/clear` has its file archived once; when its queued prompt arrives in the next conversation, its turn is aborted at `turn.start` (or dropped at `prompt.submit`), so it never runs in the new conversation. One that was not yet submitted remains in the folder and is expired to `archive/` by the lease holder after 1 hour as undelivered. An untargeted brief whose turn was running at the `/clear` is let go unarchived, so it wakes the new conversation; one only submitted has its turn bound there and is archived once. A hot reload restores a submitted or running brief, so it is archived once and not sent again. A restart delivers again whatever is still in the folder; a crash after a brief's turn ended and before it was archived delivers that brief again.
 
+## Open-ask watcher
+
+A bot that is asked something and never answers stays quiet, and so does the bot that waits. `bin/owed-watch.mjs` notices. It is a plain Node CLI, not part of a session: a timer runs it once a minute, it reads the room since its last run, posts when an ask has waited too long, and writes a state file that an alert collector can read.
+
+**What opens an item.** A message from a fleet id that @mentions another fleet id (a user mention in the message's `mentions`) opens one item: the mentioned bot owes the author a reply in that thread. An item's key is `<thread>:<owner id>:<waiter id>:<kind>`, and there is at most one item per key: a second mention from the same asker keeps the first time, and a mention from another asker opens that asker's own item with its own clock. Nothing opens from the operator, a posts-only id, the watcher's own bot, an id outside `--fleet`, a role mention, a mention of a posts-only id or a bot mentioning itself. A bot's answer that mentions the bot it answers opens nothing back: bots mention whom they answer so it wakes, and that is not a new ask. A mention of a third bot in that answer does open an item for that bot.
+
+**What closes it.** The owing bot's next post in that thread, or in the thread started from the asking message (Discord gives that thread the message's id). The post closes every reply item the bot owes there. A post in any other thread closes nothing. When that post links a GitHub pull request (`https://github.com/<owner>/<repo>/pull/<n>`) that is open, the debt moves: each bot it answered now owes the merge, from that post's time, as a `pr` item of its own. So one bot can hold a `pr` item and a `reply` item in one thread, each with its own clock. A `pr` item closes only when `gh pr view` says every linked PR is merged or closed; posts do not close it. A PR already merged or closed when it is linked owes nothing. When gh fails the PR stays `unknown` and the item stays open. A PR that gh can never read (no access to its repository) therefore stays open and is escalated at 2 hours. That is on purpose: the escalation is the visible signal that the watcher's gh lacks access.
+
+**History opens nothing.** The first run writes `startedAt` into the state file. A message older than `startedAt` moves its conversation's cursor and nothing else: it opens, closes and moves no item. That covers a thread first read after it revives from the archive, a channel added to `--channels` later, and a reset state file.
+
+**Timings.** At 30 minutes (`--nudge-min`) the watcher posts once in the thread, mentioning the owing bot and the waiting one:
+
+```
+@helper owes @asker a reply here since 10:00 UTC.
+@asker @helper: tools#7 waits on @asker since 18:40 UTC: https://github.com/acme/tools/pull/7
+```
+
+At 2 hours (`--escalate-min`) it posts once more, mentioning only the `--escalate` id (an assistant bot or a person), and the item becomes a problem in the state file. When the escalate id is the owing bot itself, the post still goes to it; the state file and the collector that reads it are the second channel. It posts nothing else: no acknowledgement, nothing when nothing is owed. Every post sets `allowed_mentions` to the ids it names. A failed post leaves the item's stage, so the next run posts again.
+
+**Run exactly one, fleet-wide, as a posts-only bot that every listening box trusts.** fleet-room never wakes a bot for its own posts, so a listening bot cannot run the watcher and still be nudged by it; a separate bot can wake every box. One copy only, because two would post every nudge twice. The alert bot that already posts to the fleet fits: it is in each box's posts-only or fleet ids, so its mention wakes the bot it names.
+
+| flag | value |
+|---|---|
+| `--token-file <file>` | a file holding `DISCORD_BOT_TOKEN=<token>` for the watcher's bot; its id comes from Discord |
+| `--channels <id,id>` | the room channel and the chat channel; their threads are read too |
+| `--fleet <ids>` | the bots whose mentions open items and who can owe |
+| `--posts-only <ids>` | trusted bots that post but never listen; they never open or owe |
+| `--operator <id>` | your user id; your mentions open nothing |
+| `--escalate <id>` | who the 2-hour post mentions |
+| `--names <id=name,...>` | the names the state file uses (such as each bot's box name); default is the Discord username |
+| `--state <path>` | default `~/.fleet-room/owed.json` |
+| `--nudge-min`, `--escalate-min` | default 30 and 120 |
+
+It reads each channel, the active threads under them, the public threads archived since the last run (from `GET /channels/<id>/threads/archived/public`, newest first, paging until the archive time is older than the last `checkedAt`) and every thread that still has an open item, archived or not, from a cursor per conversation. The first run (no state file) only sets the cursors at the newest messages and opens nothing.
+
+How a run ends:
+
+| case | what it does | exit |
+|---|---|---|
+| another run holds `<state>.lock` (made with an exclusive create, holding the pid and the time) and the lock is under 10 minutes old | nothing; an older lock is stale and replaced | 0 |
+| the bot's application flags have no Message Content intent (`GET /applications/@me`, neither `1<<18` nor `1<<19`) | logs why and reads nothing, since PR links would read as empty text | 2 |
+| `/users/@me`, a `--channels` lookup or a thread list fails | logs it and keeps the state file as it was | 1 |
+| one conversation's read fails (403, 404, 429, 5xx) | logs it and skips only that conversation, its cursor unchanged; the run still folds, posts and writes. A 429 whose `retry_after` is 5 s or less is retried once first. A thread with items loses them only on 404; on 403 they stay, in `owed.json` too | 1 |
+| the state file is unreadable or invalid (a cursor that is not a snowflake, an item whose key does not match its fields, no `startedAt`) | moves it to `owed.json.bad-<ISO time>`, logs an `ERROR` line and starts over as a first run | 1 |
+| the state file cannot be written | posts nothing, so a nudge never repeats each minute | 1 |
+| a post fails | the state is written before posting with the stages moved; after the posts it is written again with the failed post's stage put back, so the next run posts again | 1 |
+| bad flags | prints the usage line | 2 |
+
+The lock is removed when the run ends.
+
+**The state file**, written on every run (temp file and rename, mode 600):
+
+```json
+{ "checkedAt": "2026-12-06T12:00:00.000Z", "startedAt": "2026-12-01T09:00:00.000Z",
+  "items": [{ "key": "<thread>:<owner id>:<waiter id>:reply", "thread": "<id>", "guild": "<id>", "url": "https://discord.com/channels/<guild>/<thread>",
+    "owner": { "id": "<id>", "name": "box-a" }, "waiter": { "id": "<id>", "name": "box-b" }, "kind": "reply", "ask": "<asking message id>",
+    "prs": [], "since": "2026-12-06T10:00:00.000Z", "stage": "escalated" }],
+  "cursors": { "<conversation id>": "<newest message id read>" },
+  "problems": [{ "key": "owed: <thread>:<owner id>:<waiter id>:reply", "box": "box-a", "check": "owed",
+    "detail": "box-a owes box-b a reply in https://discord.com/channels/<guild>/<thread> since 2026-12-06T10:00:00.000Z",
+    "since": "2026-12-06T10:00:00.000Z", "owner": "box-a", "action": "answer in the thread, or close the PR" }] }
+```
+
+`kind` is `reply` or `pr` (each PR in `prs` as `{url, number, repo, state}`, state `OPEN`, `MERGED`, `CLOSED` or `unknown`); `stage` is `open`, `nudged` or `escalated`. `ask` is on reply items only. `problems` holds the escalated items in the `{key, box, check, detail, since, owner, action}` shape of a fleet `check.json`, so a collector that reads those can show them unchanged.
+
+**What an admin sets up.** On the watcher's bot: the **Message Content** intent, and on both channels **View Channel**, **Read Message History**, **Send Messages** and **Send Messages in Threads**. On the box: `gh` logged in with read access to the fleet's repositories, the token file, a timer that runs `node <plugin>/bin/owed-watch.mjs ...` every minute with the flags above, and the alert collector reading `owed.json`. Installing the plugin starts no watcher: until the timer exists nothing watches, and the lock only stops a second copy on the same state file.
+
 ## Stale version notice
 
 When `claude plugin update` installs a newer fleet-room on disk while a session is already running, the session still holds the version it loaded at startup. At the start of each main turn, fleet-room reads the installed manifest from disk (`$.plugin.root` for a directory marketplace or `--plugin-dir`, and `installed_plugins.json` when loaded from a versioned cache folder) and compares its version with the loaded one. On a mismatch it logs one notice per newly installed version—`fleet-room <installed> is installed; this session runs <loaded>. Run /reload-plugins to load it.`—without spending a model turn or submitting a prompt. Missing or unreadable files are ignored.

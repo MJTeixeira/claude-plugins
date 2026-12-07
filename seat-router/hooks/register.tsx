@@ -10,7 +10,7 @@ import {
 import type { Card } from './art'
 import { cardRaster, headerRaster, queueRaster, quotaRaster, runningRaster } from './raster'
 import type { Drawing } from './raster'
-import { accountCandidate, autoCandidates, FAMILIES, familyOf, formatCandidate, parseAccounts, parseCandidates, SIZES } from './chain'
+import { accountCandidate, autoCandidates, FAMILIES, familyOf, formatCandidate, geminiGap, parseAccounts, parseCandidates, SIZES } from './chain'
 import type { Candidate, Size } from './chain'
 import {
   accountDirs, accountNames, accountSetting, busyAtSetting, delegateSetting, formatAccounts, jobNames, jobsOf, seatJobs, TIERS,
@@ -18,7 +18,7 @@ import {
 } from './seat-config'
 import type { Delegate, ExternalVendor, Jobs, Policies } from './seat-config'
 import { parseSeatLine, seatLineForms } from './seat-line'
-import { cliModels, foundAccounts, installedVendors, probeSandboxes } from './discovery'
+import { cliModels, foundAccounts, installedVendors, knownModels, probeSandboxes } from './discovery'
 import type { FoundAccount } from './discovery'
 import { seatCandidates, sizeCandidates } from './candidates'
 import { branchProtection } from './branch-protection'
@@ -689,7 +689,7 @@ export const register: Register = (on, options) => {
     )
     const empty = cards.length === 0 && <Text dimColor>No seats yet.</Text>
     const protection = String(await read($, protectionState) ?? '')
-    const details = [protection.includes('cannot be read') ? protection : '', ...seatJobs().problems.map(problem => 'Jobs setting: ' + problem),
+    const details = [protection.includes('cannot be read') ? protection : '', geminiGap(await knownModels($)) ?? '', ...seatJobs().problems.map(problem => 'Jobs setting: ' + problem),
       ...(await quotaLines($, busyAtSetting())).filter(line => line.includes(' quota unreadable at ')), ...await undeliveredLines($)].filter(Boolean)
     const notes = <Box flexDirection="column">{details.map((line, index) => <Text key={'detail-' + index}>{line}</Text>)}</Box>
 

@@ -18,9 +18,6 @@ const RESUME = 'Your previous session ended unexpectedly: its sign-in expired, n
 // console, so it opens a visible one for a moment.
 const NO_UPDATER = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 
-// agy's Gemini models take only low, medium or high.
-const effortOf = effort => ['low', 'medium', 'high'].includes(effort) ? effort : 'high'
-
 // `agy --mode auto -p` prints "--mode auto is not available for this account", and agy's
 // sandbox refuses the tools a seat needs (on Windows node cannot even stat %APPDATA%, so no
 // npm-installed CLI starts), so every agy seat runs outside it behind the guard. An owner, and a
@@ -36,7 +33,7 @@ const plan = ({ seat, brief, os, main = [] }) => {
     env: {},
     spec: {
       argv: [
-        'agy', '--output-format', 'stream-json', '--model', seat.model, '--effort', effortOf(seat.effort),
+        'agy', '--output-format', 'stream-json', '--model', seat.model, '--effort', seat.effort || 'high',
         ...(seat.resumeConversation ? ['--conversation', seat.resumeConversation] : []),
         // The headless docs give -p a five-minute default where the reference and --help give none.
         '--dangerously-skip-permissions', '--print-timeout', '0', '-p', seat.resumeConversation ? RESUME : { file: join(seat.dir, 'brief.md') },
@@ -183,13 +180,12 @@ const conversationOf = jsonl => {
 }
 
 // agy documents no /usage JSON; its buckets carry the status line's quota fields
-// (https://antigravity.google/docs/cli/statusline/), and each group's description names
-// its models: Gemini's buckets serve Gemini, 3p's Claude and GPT-OSS, Argon's Argon alone.
-const BUCKETS = [
-  { prefix: 'gemini-argon-', scope: 'agy/argon', models: ['argon'] },
-  { prefix: 'gemini-', scope: 'agy/gemini', models: ['gemini'] },
-  { prefix: '3p-', scope: 'agy/3p', models: ['claude', 'gpt'] },
-]
+// (https://antigravity.google/docs/cli/statusline/), and each group's description names its
+// models: Gemini's buckets serve Gemini, 3p's Claude and GPT-OSS. A group's bucket is
+// `<group>-<window>`; a bucket of one model's own (agy 1.4's `gemini-argon-wtu-weekly`) is not
+// its group's, so it counts for nothing.
+const BUCKETS = { gemini: 'agy/gemini', '3p': 'agy/3p' }
+const SCOPES = { gemini: 'agy/gemini', claude: 'agy/3p', gpt: 'agy/3p' }
 const MINUTES = { '5h': 300, weekly: 10080 }
 
 const usage = payload => {
@@ -201,33 +197,24 @@ const usage = payload => {
   })
   const windows = buckets.flatMap(bucket => {
     const id = textAt(bucket.id) ?? ''
-    const kind = BUCKETS.find(entry => id.startsWith(entry.prefix))
+    const [group = '', idSpan, ...rest] = id.split('-')
+    const scope = rest.length === 0 && Object.hasOwn(BUCKETS, group) ? BUCKETS[group] : undefined
     const remaining = numberAt(bucket.remaining_fraction)
-    if (bucket.disabled === true || kind === undefined || remaining === undefined) return []
-    const span = textAt(bucket.window) ?? id.slice(id.lastIndexOf('-') + 1)
+    if (bucket.disabled === true || scope === undefined || remaining === undefined) return []
+    const span = textAt(bucket.window) ?? idSpan ?? ''
     const minutes = MINUTES[span]
     const resetAt = resetTime(bucket.reset_time)
     return [{
-      scope: kind.scope, id, used: (1 - remaining) * 100,
+      scope, id, used: (1 - remaining) * 100,
       ...(minutes === undefined ? {} : { minutes }), ...(resetAt === undefined ? {} : { resetAt }),
     }]
   })
-  // Argon draws on its own bucket where agy lists one, and on Gemini's elsewhere.
-  const argon = windows.some(window => window.scope === 'agy/argon') ? []
-    : windows.filter(window => window.scope === 'agy/gemini').map(window => ({ ...window, scope: 'agy/argon' }))
-  return { windows: [...windows, ...argon] }
+  return { windows }
 }
 
-// Of the buckets whose model fragments a model's name holds, the one whose fragment ends latest applies:
-// gemini-4-argon-high is Argon's, not Gemini's.
 const scopesOf = candidate => {
-  const name = candidate.model.toLowerCase()
-  const reach = bucket => Math.max(-1, ...bucket.models.map(fragment => {
-    const at = name.indexOf(fragment)
-    return at < 0 ? -1 : at + fragment.length
-  }))
-  const best = BUCKETS.reduce((found, bucket) => reach(bucket) > (found ? reach(found) : -1) ? bucket : found, undefined)
-  return best ? [best.scope] : []
+  const scope = SCOPES[familyOfModel(candidate.model)]
+  return scope ? [scope] : []
 }
 
 /** `agy models` lines are `<model>-<effort>\t<name>`: one model per base, with its efforts. */

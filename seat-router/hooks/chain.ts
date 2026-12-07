@@ -70,14 +70,33 @@ export const clampEffort = (wanted: string, efforts: readonly string[]): string 
   return below.at(-1) ?? efforts[0] ?? wanted
 }
 
+// agy's roles for its Gemini models, from its /model table: Hydrogen is fast and cheap, Neon the balanced middle and
+// Carbon the flagship. A Gemini model whose name holds none of these words goes after them, in the order agy lists it.
+const GEMINI_ROLES: Record<Size, readonly string[]> = {
+  light: ['hydrogen', 'neon', 'carbon'],
+  standard: ['neon', 'carbon', 'hydrogen'],
+  heavy: ['carbon', 'neon', 'hydrogen'],
+}
+
+const isGemini = (entry: CliModel): boolean => familyOf({ vendor: 'agy', model: entry.model, effort: '' }) === 'gemini'
+
+const geminiModels = (size: Size, agy: readonly CliModel[]): CliModel[] => {
+  const roles = GEMINI_ROLES[size]
+  const rank = (entry: CliModel): number => {
+    const at = roles.findIndex(role => entry.model.split('-').includes(role))
+    return at < 0 ? roles.length : at
+  }
+  return agy.filter(isGemini).sort((a, b) => rank(a) - rank(b))
+}
+
 /**
- * A size's candidates when its setting is `auto`: codex's default model, agy's
- * Gemini Flash and Argon, then Claude, then agy's Claude, each at the size's
- * effort as far as the model takes it.
+ * A size's candidates when its setting is `auto`: codex's default model, every Gemini model agy lists in the size's
+ * role order, then Claude, then agy's Claude, each at the size's effort as far as the model takes it. agy's model
+ * list holds only models with effort levels, so its orchestrator presets are never candidates.
  */
 export const autoCandidates = (size: Size, models: CliModels): Candidate[] => {
   const codex = models.codex?.find(entry => entry.isDefault) ?? models.codex?.[0]
-  const gemini = ['flash', 'argon'].flatMap(name => models.agy?.find(entry => entry.model.startsWith('gemini') && entry.model.includes(name)) ?? [])
+  const gemini = geminiModels(size, models.agy ?? [])
   const agyClaude = models.agy?.find(entry => entry.model.startsWith(AGY_CLAUDE_BY_SIZE[size]))
   return [
     ...(codex ? [{ vendor: 'codex' as const, model: codex.model, effort: clampEffort(SIZE_EFFORT[size], codex.efforts) }] : []),
@@ -86,5 +105,16 @@ export const autoCandidates = (size: Size, models: CliModels): Candidate[] => {
     ...(agyClaude ? [{ vendor: 'agy' as const, model: agyClaude.model, effort: clampEffort(SIZE_EFFORT[size], agyClaude.efforts) }] : []),
   ]
 }
+
+/** The candidate at the nearest effort its CLI lists for its model; one the CLI does not list, or with no effort, as it is. */
+export const fitEffort = (candidate: Candidate, models: CliModels): Candidate => {
+  const listed = candidate.vendor === 'claude' ? undefined : models[candidate.vendor]?.find(entry => entry.model === candidate.model)
+  return listed && candidate.effort ? { ...candidate, effort: clampEffort(candidate.effort, listed.efforts) } : candidate
+}
+
+/** What the operator should know when agy answered with its models but auto finds no Gemini model among them. */
+export const geminiGap = (models: CliModels): string | undefined => models.agy && !models.agy.some(isGemini)
+  ? 'agy lists no Gemini model with effort levels, so auto runs no Gemini seat in any size; `agy models` shows what it lists.'
+  : undefined
 
 export const isAuto = (setting: string): boolean => setting.trim().toLowerCase() === 'auto'

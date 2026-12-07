@@ -95,7 +95,8 @@ export async function saveOptions($: EngineInterface, values: Record<string, str
   const listed = await io($, ['exec', 'claude', 'plugin', 'list', '--json'], { timeoutMs: 60_000 })
   const plugins = readJson(listed.stdout)
   const mine = Array.isArray(plugins)
-    ? plugins.map(asObject).find(plugin => typeof plugin?.installPath === 'string' && same(plugin.installPath) === same($.plugin.root))
+    ? plugins.map(asObject).find(plugin => [plugin?.readFromFolder, plugin?.installPath]
+      .some(path => typeof path === 'string' && same(path) === same($.plugin.root)))
     : undefined
   const id = mine?.id
   if (typeof id !== 'string') return '`claude plugin list` does not name this plugin'
