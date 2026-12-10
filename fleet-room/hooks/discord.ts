@@ -110,6 +110,16 @@ export function botOf($: EngineInterface, link: Link, id: Snowflake): Promise<Ou
   return call($, link, 'conversation', 'GET', '/users/' + id, value => objectOf(value).bot === true ? meOf(value) : undefined)
 }
 
+/** A Discord user's public profile: `avatar` is the avatar hash, absent for a default avatar. */
+export type Profile = Me & { avatar?: string, discriminator?: string }
+export function userOf($: EngineInterface, link: Link, id: Snowflake): Promise<Outcome<Profile>> {
+  return call($, link, 'conversation', 'GET', '/users/' + id, value => {
+    const wire = objectOf(value)
+    return { ...meOf(wire), ...typeof wire.avatar === 'string' ? { avatar: wire.avatar } : {},
+      ...typeof wire.discriminator === 'string' ? { discriminator: wire.discriminator } : {} }
+  })
+}
+
 export type ChannelInfo = { guild: Snowflake, conversation: Conversation }
 const channelInfo = (link: Link, channel: Snowflake, place: Place) => (value: unknown): ChannelInfo => {
   const wire = objectOf(value)

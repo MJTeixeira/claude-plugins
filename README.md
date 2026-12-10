@@ -116,8 +116,8 @@ technology is new to you, `/wait-what` when an explanation does not land.
 
 The method skills — `grilling`, `domain-modeling`, `codebase-design`, `tdd`,
 `verify`, `prototype`, `wizard`, `writing-for-agents` — fire on their own where
-the flow names them; you rarely type them. `implement` calls pstack's
-`no-comments` and `poteto-mode`, so install pstack beside it.
+the flow names them; you rarely type them. So do `no-comments` and
+`opening-a-pr`, which `implement` calls for comment cleanup and the PR.
 
 ## Room bots
 

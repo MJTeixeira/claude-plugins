@@ -157,8 +157,6 @@ const oneAtATime = <T,>(work: () => Promise<T>): Promise<T> => {
   picking = turn.catch(() => undefined)
   return turn
 }
-// The engine gives a tool.call hook 10s, then its .catch refuses the call; a pick this late launches nothing.
-const LATE_MS = 9_000
 
 const flights = new Map<string, Promise<void>>()
 // A failed timer's work is dropped; its next tick runs it again.
@@ -570,14 +568,13 @@ export const register: Register = (on, options) => {
     if (parsed.kind === 'none') return next(e)
     if (parsed.kind === 'refused') return { deny: parsed.reason }
     const marker = parsed.marker
-    const deadline = await $.clock.now() + LATE_MS
     const seat = await oneAtATime(async () => {
       const set = await seatCandidates($, marker)
       if (set.kind === 'empty') return 'seat-router refused this seat: ' + set.reason
       const initial = await decide($, marker, set, {
         busyAt: busyAtSetting(), accounts: await accountDirs($), installed: ['claude', ...await installedVendors($)],
       })
-      return typeof initial === 'string' ? initial : startSeat($, e, marker, initial, deadline)
+      return typeof initial === 'string' ? initial : startSeat($, e, marker, initial)
     })
     if (typeof seat === 'string') return { deny: seat }
     // An answer given after the dispatch was aborted reaches no conversation.

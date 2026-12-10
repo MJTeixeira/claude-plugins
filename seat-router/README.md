@@ -374,7 +374,10 @@ copy of seat-router that loads anyway does nothing, so a seat never starts seats
   often ends a turn to wait on such a task, so its answer is the newest one. But a turn that runs
   no tool only remarks on what woke it, so its text goes after the answer before it instead of
   replacing it. A Monitor that expires after the seat has reported adds its one line under the
-  report; it no longer replaces the report.
+  report; it no longer replaces the report. A later turn that runs a tool but writes less than the
+  longest answer before it only adds to that answer, so its text goes under that answer too. An
+  earlier answer that is longer than the newest one, such as a long line that waits on CI, stays in
+  the report above it.
 
 ### The guard
 
@@ -636,7 +639,7 @@ A refused Agent call runs nothing, on Claude or anywhere else. Each refusal star
 | `the seat-router home has ... below minFreeDiskGiB` | Free disk space or lower `minFreeDiskGiB` in `/config`; running seats continue. |
 | `the seat-router home ... is too deep` | Set `SEAT_ROUTER_HOME` to a shorter folder. |
 | `... under %PUBLIC% could not be locked to this user` | Set `SEAT_ROUTER_HOME` to a folder whose path is ASCII. |
-| `seat-router took too long to start this seat` | Call it again. |
+| `accept.mjs, which makes the seat, failed after <n> ms: ...` | Call it again. If it says `still running after`, the machine could not make the seat in three minutes: free the machine first. |
 | `the call was cancelled` | Call it again if you still want the seat. |
 
 ## How a release is checked
