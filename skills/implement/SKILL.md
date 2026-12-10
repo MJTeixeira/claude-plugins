@@ -13,6 +13,6 @@ Work in this order:
 1. Use /tdd where possible, at pre-agreed seams. Run typechecking regularly, single test files regularly, and the full test suite once at the end.
 2. Run the issue's `Verify:` line. A bare `feature <name>` names `.claude/skills/verify-*/features/<name>.md`: drive it through that verify skill. Then use /verify to drive the real product. On a failure, use /diagnosing-bugs.
 3. Commit your work to the current branch.
-4. Call the Skill tool with `pstack:no-comments` to clean up comments.
+4. Call the Skill tool with `code4food-live:no-comments` to clean up comments.
 5. Call the Skill tool with `code4food-general:review` to review the work.
-6. Call the Skill tool with `pstack:poteto-mode` and follow its "Opening a PR" playbook. The PR body carries `Closes #<n>`, so the issue closes when the PR merges.
+6. Call the Skill tool with `code4food-live:opening-a-pr`. The PR body carries `Closes #<n>`, so the issue closes when the PR merges.

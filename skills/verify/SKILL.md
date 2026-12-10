@@ -37,8 +37,13 @@ you show them rather than guess at.
 ### Desktop
 
 - Launch via the project's own run command.
-- Drive the changed flow, take an OS screenshot (`screencapture -x out.png` on
-  macOS) and read it.
+- Drive the changed flow through the app itself: its automation or test hooks,
+  a debug flag, a drive script. OS keystrokes (`osascript` keystroke, `xdotool`,
+  `cliclick`) land in whichever window has focus, once into the terminal.
+- Capture only the app's own output and read it: the app's or engine's
+  screenshot call, else a capture scoped to its window. A whole-desktop capture
+  once caught a private chat window, and fails while the screen is locked. A
+  game engine renders its own frames: Godot's are in the `godot` skill.
 - Watch the app's log output and stderr during the flow.
 
 ### CLI, API, library

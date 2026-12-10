@@ -9,7 +9,7 @@
     {
       "name": "code4food-live",
       "description": "Live sessions with a human in the room: Matt Pocock's engineering and productivity skills, retargeted at the factory board (spec issue, tasks on the board, one implement path through tdd, verify, review and a PR), plus HumanLayer's show-me and visual-pr. Skills only: no injected contract, no hooks, no agents.",
-      "version": "3.0.5",
+      "version": "3.0.7",
       "license": "MIT",
       "keywords": [
         "workflow",
@@ -45,7 +45,7 @@
     {
       "name": "seat-router",
       "description": "A mod that runs marked Agent calls on the Codex CLI or the Antigravity CLI (agy) instead of Claude: seat lines by size or exact model, quota-aware choice among candidates, fallback, and a band and /seats pane showing seats and each vendor's quota.",
-      "version": "1.14.4",
+      "version": "1.14.8",
       "license": "MIT",
       "keywords": [
         "subagents",
@@ -58,7 +58,7 @@
     {
       "name": "fleet-room",
       "description": "A Discord room for Claude sessions: trusted mentions wake the listening session; a registered tool replies as its own bot. An optional home channel and the operator's direct messages wake it without a mention. A local room with one Codex app chat in the same project folder, and opt-in brief files that wake a session as a prompt.",
-      "version": "0.12.1",
+      "version": "0.12.5",
       "license": "MIT",
       "keywords": [
         "discord",
@@ -71,7 +71,7 @@
     {
       "name": "conduit",
       "description": "Pairs your session with a companion session on the same Claude account: it reads capped digests of your turns over native cross-session messages and answers with cards (suggest, note, ask) in a sidebar tab, never in the transcript. Modes on-call, watch and an opt-in autopilot.",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "license": "MIT",
       "keywords": [
         "companion",

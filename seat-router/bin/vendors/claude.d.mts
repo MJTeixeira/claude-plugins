@@ -6,7 +6,9 @@ export declare const rateLimitRejected: (lines: any) => any;
  * armed (a background Bash run, a Monitor) is pending, and each one that fires starts a turn with a result of its own
  * (Claude Code 2.1.319). A seat ends a turn to wait on such a task and goes on working when it fires, so the answer is
  * the newest result; but a wake turn that runs no tool (`num_turns` 1) did no work and only remarks on what woke it, so
- * its text follows the answer before it instead of replacing it.
+ * its text follows the answer before it instead of replacing it. A wake turn that runs a tool replaces only the shorter
+ * results before it: a line that waits is short, while a later turn shorter than the longest result before it only adds
+ * to that report, so the answer starts at the longest result if it comes earlier.
  * @param {Record<string, unknown>[]} results
  * @returns {string}
  */

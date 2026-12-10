@@ -129,6 +129,10 @@ async function runNode($: EngineInterface, script: string, args: readonly string
   const ran = await $.process.run(['node', '-e', script, ...args])
   if (ran.exitCode !== 0) throw new Error('Ask registration file operation failed')
 }
+/** Writes `text` to `file` through a rename, so a reader never sees half of it; makes the folder when it is missing. */
+export async function writeWhole($: EngineInterface, file: string, text: string): Promise<void> {
+  await runNode($, WRITE_SCRIPT, [file, text])
+}
 export async function removeRegistration($: EngineInterface, path: string): Promise<void> {
   await runNode($, REMOVE_SCRIPT, [path])
 }

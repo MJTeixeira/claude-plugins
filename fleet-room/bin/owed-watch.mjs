@@ -33,7 +33,24 @@ export const prsIn = content => {
   return [...prs.values()]
 }
 
-/** An item's key: `<thread>:<owner id>:<waiter id>:<kind>`. One item per key. */
+/** The verbs that make a sentence a request when they start it. Words that reports use as nouns (check, deploy, fix, review) are left out. */
+const REQUEST_VERBS = new Set(['add', 'answer', 'approve', 'close', 'confirm', 'decide', 'investigate', 'let', 'look', 'merge', 'rebase', 'reply',
+  'restart', 'send', 'share', 'tell', 'verify'])
+
+/**
+ * Whether a message asks something. Its text, without mentions, links and code, holds a question mark, the word "please" or "kindly",
+ * or a sentence that starts with a request verb, unless the verb is a `Word:` heading.
+ */
+export const asks = content => {
+  const text = String(content).replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/<@[!&]?\d+>/g, ' ')
+  if (text.includes('?') || /\b(please|kindly)\b/i.test(text)) return true
+  return text.split(/[.!;\n]+/).some(sentence => {
+    const start = /^[\s\-*>\d),:]*([a-z']+)(:?)/i.exec(sentence)
+    return Boolean(start) && !start[2] && REQUEST_VERBS.has(start[1].toLowerCase())
+  })
+}
+
+/** An item's key:`<thread>:<owner id>:<waiter id>:<kind>`. One item per key. */
 export const keyOf = item => item.thread + ':' + item.owner + ':' + item.waiter + ':' + item.kind
 
 const clock = iso => iso.slice(11, 16) + ' UTC'
@@ -98,7 +115,7 @@ export const fold = (ledger, messages, now, prState, config) => {
           : { key, ...item, prs: prs.map(pr => ({ ...pr })), since: message.at, stage: 'open' })
       }
     }
-    if (!listens(message.author)) continue
+    if (!listens(message.author) || !asks(message.content)) continue
     for (const id of new Set(message.mentions)) {
       if (!listens(id) || id === message.author || answered.has(id)) continue
       const item = { thread: place, guild: message.guild, owner: id, waiter: message.author, kind: 'reply' }
@@ -304,7 +321,7 @@ const run = async (config, token, { fetch, gh, time, log, sleep }) => {
       previous = ledgerOf(saved)
       for (const item of saved.items) for (const who of [item.owner, item.waiter]) names.set(who.id, who.name)
     } catch (err) {
-      const bad = config.state + '.bad-' + new Date(time).toISOString()
+      const bad = config.state + '.bad-' + new Date(time).toISOString().replaceAll(':', '-')
       try {
         renameSync(config.state, bad)
       } catch (moveErr) {

@@ -8,9 +8,10 @@ import type { Conversation, Room, Setup, TokenSource } from './room'
 import { answered, guard, parentsOf, postScope, registerPost, roomEnded, startWatch } from './watch'
 import { conversationEnded, targetedIn, turnEnded, turnStarted } from './wake'
 import {ask, asksEnded, asksPrompted, loadReachable, resumeAsks} from './ask'
+import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
-export const LOADED_VERSION = '0.12.1'
+export const LOADED_VERSION = '0.12.5'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',
@@ -151,6 +152,7 @@ async function startRoom($: EngineInterface, setup: Setup, ended?: string): Prom
   if (!token) { $.ui.log('fleet-room: idle (no bot token).', {to: 'debug'}); return }
   for (const problem of setup.problems) $.ui.log('fleet-room: ' + problem)
   configured = {link: openLink(token), room: setup.room, tokenPaths: paths}
+  void keepParticipants($, setup.room, configured.link)
   if (setup.room.chat) {
     try { await loadReachable($, setup.room, configured.link) } catch { $.ui.log('fleet-room: could not name the fleet bots; ask lists them by id.', {to: 'debug'}) }
   }

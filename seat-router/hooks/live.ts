@@ -173,7 +173,7 @@ async function liveEntries($: EngineInterface): Promise<LiveEntry[]> {
 async function acceptRequest($: EngineInterface, input: AgentInput, marker: Marker, initial: Initial): Promise<Record<string, unknown>> {
   return {
     sessionId: await $.session.id(), description: input.description, tier: marker.tier, brief: marker.brief,
-    cwd: (await io($, ['pwd'])).stdout.trim(), isolation: input.isolation === 'worktree' ? 'worktree' : 'folder',
+    cwd: await $.session.cwd(), isolation: input.isolation === 'worktree' ? 'worktree' : 'folder',
     candidates: initial.chain, first: initial.position, trail: initial.trail, scopes: initial.scopes, ranked: initial.ranked, pinned: initial.pinned,
     busyAt: currentSeatConfig().busyAt, minFreeDiskGiB: currentSeatConfig().minFreeDiskGiB ?? 10,
     firstRanks: initial.firstRanks,
@@ -184,12 +184,19 @@ async function acceptRequest($: EngineInterface, input: AgentInput, marker: Mark
 
 export type Started = { id: string, dir: string, model: string }
 
-export async function startSeat($: EngineInterface, input: AgentInput, marker: Marker, initial: Initial, deadline: number): Promise<Started> {
-  if (await $.clock.now() >= deadline) throw new Error('seat-router took too long to start this seat')
+// accept.mjs does bounded work: two git calls of at most COMMAND_MS (60 s) each, then file writes. The engine does not
+// count a hook's $ calls against its tool.call budget, so a slow host only makes the Agent call wait.
+const ACCEPT_MS = 180_000
+
+export async function startSeat($: EngineInterface, input: AgentInput, marker: Marker, initial: Initial): Promise<Started> {
   const request = { ...await acceptRequest($, input, marker, initial), ...(input.agentId === undefined ? {} : { agentId: input.agentId }) }
   const picked = await pickSeat($, input.tool_use_id)
+  const began = await $.clock.now()
   const made = await $.process.run(['node', join($.plugin.root, 'bin', 'accept.mjs')], {
-    stdin: JSON.stringify({ ...request, id: picked.id }), timeoutMs: Math.max(1_000, deadline - await $.clock.now()),
+    stdin: JSON.stringify({ ...request, id: picked.id }), timeoutMs: ACCEPT_MS,
+  }).catch(async (error: unknown) => {
+    const why = error instanceof Error ? error.message : String(error)
+    throw new Error('accept.mjs, which makes the seat, failed after ' + (await $.clock.now() - began) + ' ms: ' + why)
   })
   if (made.exitCode !== 0) {
     await acceptRefused($, picked)
