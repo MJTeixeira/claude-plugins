@@ -11,7 +11,7 @@ import {ask, asksEnded, asksPrompted, loadReachable, resumeAsks} from './ask'
 import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
-export const LOADED_VERSION = '0.12.5'
+export const LOADED_VERSION = '0.12.6'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',

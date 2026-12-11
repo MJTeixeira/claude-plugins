@@ -41,8 +41,23 @@ const REQUEST_VERBS = new Set(['add', 'answer', 'approve', 'close', 'confirm', '
  * Whether a message asks something. Its text, without mentions, links and code, holds a question mark, the word "please" or "kindly",
  * or a sentence that starts with a request verb, unless the verb is a `Word:` heading.
  */
+/** Text without what it quotes: a span in straight or curly double quotes on one line, a `>` line, and a `>>>` block to the end. */
+const unquoted = content => String(content).replace(/^>>> [\s\S]*/m, ' ').replace(/^> .*$/gm, ' ').replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
+
+const mentionIds = text => new Set([...text.matchAll(/<@!?(\d+)>/g)].map(match => match[1]))
+
+/**
+ * The ids a message addresses: its mentions, less those written only inside quoted text, which are someone else's words.
+ * A mention the text never writes, such as a reply's ping, stays.
+ */
+const addressed = message => {
+  const written = mentionIds(String(message.content))
+  const outside = mentionIds(unquoted(message.content))
+  return new Set(message.mentions.filter(id => !written.has(id) || outside.has(id)))
+}
+
 export const asks = content => {
-  const text = String(content).replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/<@[!&]?\d+>/g, ' ')
+  const text = unquoted(content).replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/<@[!&]?\d+>/g, ' ')
   if (text.includes('?') || /\b(please|kindly)\b/i.test(text)) return true
   return text.split(/[.!;\n]+/).some(sentence => {
     const start = /^[\s\-*>\d),:]*([a-z']+)(:?)/i.exec(sentence)
@@ -116,7 +131,7 @@ export const fold = (ledger, messages, now, prState, config) => {
       }
     }
     if (!listens(message.author) || !asks(message.content)) continue
-    for (const id of new Set(message.mentions)) {
+    for (const id of addressed(message)) {
       if (!listens(id) || id === message.author || answered.has(id)) continue
       const item = { thread: place, guild: message.guild, owner: id, waiter: message.author, kind: 'reply' }
       const key = keyOf(item)
