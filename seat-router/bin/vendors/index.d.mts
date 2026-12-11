@@ -266,7 +266,7 @@ export declare const ADAPTERS: {
     agy: VendorAdapter;
     claude: ClaudeAdapter;
 };
-export { NO_BUILD_SERVERS, durationName, guarded } from './shared.mjs';
+export { NO_BUILD_SERVERS, durationName, guarded, oneLine } from './shared.mjs';
 export { toolAction, usageTokens } from './claude.mjs';
 export declare const EXPLICIT_VENDORS: VendorId[];
 export declare const familyOf: (candidate: any) => any;

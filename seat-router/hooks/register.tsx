@@ -237,7 +237,8 @@ async function isPaneOpen($: EngineInterface): Promise<boolean> {
 // Every agent working for the session: its seats and the agents the engine started.
 async function sessionCards($: EngineInterface): Promise<Card[]> {
   const [seats, agents] = await Promise.all([read($, seatsState), nativeAgents($)])
-  return [...seats.map(seatCard), ...agents.map(agentCard)]
+  const now = agents.some(agent => agent.waiting !== undefined) ? await $.clock.now() : 0
+  return [...seats.map(seatCard), ...agents.map(agent => agentCard(agent, now))]
 }
 
 async function hasRunningCard($: EngineInterface): Promise<boolean> {

@@ -501,6 +501,14 @@ model for auto, and branch-protection read errors
 that may also block a seat using GitHub (a folder without a GitHub remote shows no protection line). Chat adds lines only for jobs-setting problems and failed
 quota reads that need attention. `/seats setup` still configures the plugin.
 
+A subagent whose turn has ended while a background job it started still runs shows
+`Stalled · waiting <N> min on background work: <command>` in place of its step line, with the
+job's command, or a Monitor's description. It is alive only for that job, so a job that never
+ends keeps it there; TaskStop with the agent's id stops it. After 15 minutes of that the mod
+sends the session a message naming the agent, the job and how long it has waited, and telling it
+to stop the agent with TaskStop if the job will never finish. It messages again after 30 minutes and
+then at doubling intervals, as for a stalled seat. Nothing stops the agent.
+
 To stop a seat, the session calls TaskStop with the seat's id. The mod answers at once with
 "Stopping seat <id>; its report follows.", ends the seat's CLI, and sends the report as usual. For
 a finished seat, it answers with the report's path. TaskStop stops only the seats this conversation

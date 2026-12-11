@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, AgentSpawnResult, AgentStatus, EngineInterface, TurnUsage } from 'claude-code'
 import type { NativeAgent } from '../types/index'
-import { toolAction, usageTokens } from '../bin/vendors/index.mjs'
+import { oneLine, toolAction, usageTokens } from '../bin/vendors/index.mjs'
 import type { Card } from './art'
 import { boundDone } from './delivery'
 
@@ -47,9 +47,17 @@ export async function agentStepped($: EngineInterface, id: string, step: { model
   }))
 }
 
+const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? oneLine(value) : undefined
+
+// The work a tool call leaves running after it returns: a background Bash command or a Monitor.
+const backgroundJob = (tool: string, input: Record<string, unknown>): string | undefined =>
+  tool === 'Bash' && input.run_in_background === true ? text(input.command)
+    : tool === 'Monitor' ? text(input.description) ?? text(input.command) : undefined
+
 export async function agentActed($: EngineInterface, id: string, tool: string, input: Record<string, unknown>): Promise<void> {
   const lastAction = toolAction(tool, input)
-  await change($, id, agent => ({ ...agent, lastAction }))
+  const background = backgroundJob(tool, input)
+  await change($, id, agent => ({ ...agent, lastAction, ...(background === undefined ? {} : { background }) }))
 }
 
 // A step is a finished tool call, as a seat counts it from its transcript.
@@ -68,14 +76,24 @@ export async function nativeAgents($: EngineInterface): Promise<NativeAgent[]> {
   if (agents.length === 0) return []
   const listed = await $.agent.list()
   const statuses = new Map(listed.map(agent => [agent.id, agent.status]))
-  return agents.map(agent => {
+  return Promise.all(agents.map(async agent => {
     const listedAs = statuses.get(agent.id)
     if (listedAs === undefined) return agent
-    return LISTED_RUNNING.has(listedAs) ? running(agent) : { ...agent, status: 'done' }
-  })
+    if (listedAs === 'waiting') {
+      const since = agent.endedAt ?? await $.clock.now()
+      return { ...running(agent), waiting: { since, ...(agent.background === undefined ? {} : { command: agent.background }) } }
+    }
+    return LISTED_RUNNING.has(listedAs) ? running(agent) : { ...agent, status: 'done' as const }
+  }))
 }
 
-export const agentCard = (agent: NativeAgent): Card => ({
+// An agent alive only for its own background work shows how long it has waited and on what: a job that never ends
+// keeps the agent running with nothing else to say so.
+const waitingLine = (waiting: NonNullable<NativeAgent['waiting']>, now: number): string =>
+  'waiting ' + Math.floor(Math.max(0, now - waiting.since) / 60_000) + ' min on background work'
+    + (waiting.command === undefined ? '' : ': ' + waiting.command)
+
+export const agentCard = (agent: NativeAgent, now: number): Card => ({
   id: agent.id,
   origin: agent.origin,
   vendor: 'claude',
@@ -88,4 +106,5 @@ export const agentCard = (agent: NativeAgent): Card => ({
   tokens: agent.tokens,
   steps: agent.steps,
   lastAction: agent.lastAction,
+  ...(agent.waiting === undefined ? {} : { stalled: waitingLine(agent.waiting, now) }),
 })
