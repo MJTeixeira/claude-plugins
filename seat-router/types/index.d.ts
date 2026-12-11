@@ -35,6 +35,10 @@ export type NativeAgent = {
   tokens: number
   steps: number
   lastAction?: string
+  /** The latest background job the agent started: a Bash command run in the background, or a Monitor. */
+  background?: string
+  /** Set while the engine lists the agent waiting: its turn ended and its own background work still runs. */
+  waiting?: { since: number, command?: string }
 }
 
 export type SeatQuotaState = 'free' | 'unknown' | 'busy' | 'out'

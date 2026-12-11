@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ToolCallInput } from 'claude-code'
-import type { SeatDisplay, SeatStatus, SeatTier, SeatVendor } from '../types/index'
+import type { NativeAgent, SeatDisplay, SeatStatus, SeatTier, SeatVendor } from '../types/index'
 import { ADAPTERS } from '../bin/vendors/index.mjs'
 import { floorCandidate, formatCandidate, sizeOf } from './chain'
 import type { Size } from './chain'
@@ -8,6 +8,7 @@ import { join, seatHome } from './layout'
 import { seatDir as seatDirOf } from '../bin/core/layout.mjs'
 import { HUNG_PREFIX } from '../bin/core/lifecycle.mjs'
 import { acceptRefused, boundSeats, deliverMail, lineage, pickSeat } from './delivery'
+import { nativeAgents } from './agents'
 import type { Initial } from './candidates'
 import { accountDirs, currentSeatConfig } from './seat-config'
 import type { Marker } from './seat-line'
@@ -245,38 +246,52 @@ const REPEAT_NOTICE_MS = 30 * 60 * 1000
 
 type StallNotice = { key: string, since: number, nextAt: number, gap: number }
 
-// Per-seat stall notice state. Module state, like delivery's: it outlives a /clear, and a restarted session tells once
-// more of a seat still stalled.
+// Per-id stall notice state. Module state, like delivery's: it outlives a /clear, and a restarted session tells once
+// more of a seat or subagent still stalled.
 const stallNotices = new Map<string, StallNotice>()
+
+/** Something this session started that makes no progress, and the message that tells the session so. */
+type Stall = { id: string, key: string, since?: number, firstAfterMs: number, text: (minutes: number) => string }
 
 const stallText = (seat: Shown): string | undefined =>
   seat.stalled ?? (seat.status === 'waiting' ? 'waiting for quota reset' : undefined)
 
-const stallKey = (stall: string): string => stall.startsWith(HUNG_PREFIX) ? HUNG_PREFIX : stall
+const seatStall = (seat: Shown): Stall | undefined => {
+  const stall = stallText(seat)
+  if (stall === undefined) return undefined
+  const named = 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled'
+  return stall.startsWith(HUNG_PREFIX)
+    ? { id: seat.id, key: HUNG_PREFIX, since: seat.stalledAt, firstAfterMs: 0, text: () => named + ': ' + stall + '. It keeps running. '
+      + 'Stop it with TaskStop ' + seat.id + ' if that command will never return.' }
+    : { id: seat.id, key: stall, since: seat.stalledAt, firstAfterMs: WAIT_NOTICE_MS, text: minutes => named + ' (' + minutes + ' min): ' + stall + '. '
+      + 'Stop it with TaskStop ' + seat.id + ' if you do not want to wait.' }
+}
 
-async function noticeStalled($: EngineInterface, shown: readonly Shown[], now: number): Promise<void> {
-  for (const id of stallNotices.keys()) {
-    const seat = shown.find(entry => entry.id === id)
-    if (!seat || stallText(seat) === undefined) stallNotices.delete(id)
+// A subagent the engine holds open only for its own background work: legitimate for a long build, so it waits as long
+// as a seat's silent command does before it says anything.
+const AGENT_WAIT_NOTICE_MS = 15 * 60 * 1000
+
+const agentStall = (agent: NativeAgent): Stall | undefined => {
+  if (agent.waiting === undefined) return undefined
+  const on = 'waiting on background work' + (agent.waiting.command === undefined ? '' : ': ' + agent.waiting.command)
+  return {
+    id: agent.id, key: 'waiting', since: agent.waiting.since, firstAfterMs: AGENT_WAIT_NOTICE_MS,
+    text: minutes => 'Subagent ' + agent.id + ' ("' + agent.description + '") is stalled (' + minutes + ' min): ' + on + '. '
+      + 'Stop it with TaskStop ' + agent.id + ' if that work will never finish.',
   }
-  for (const seat of shown) {
-    const stall = stallText(seat)
-    if (stall === undefined) continue
-    const key = stallKey(stall)
-    const hung = stall.startsWith(HUNG_PREFIX)
-    let entry = stallNotices.get(seat.id)
-    if (!entry || entry.key !== key) {
-      const since = seat.stalledAt ?? now
-      entry = { key, since, nextAt: hung ? now : since + WAIT_NOTICE_MS, gap: REPEAT_NOTICE_MS }
-      stallNotices.set(seat.id, entry)
+}
+
+function noticeStalled($: EngineInterface, stalls: readonly Stall[], now: number): void {
+  for (const id of stallNotices.keys()) if (!stalls.some(stall => stall.id === id)) stallNotices.delete(id)
+  for (const stall of stalls) {
+    let entry = stallNotices.get(stall.id)
+    if (!entry || entry.key !== stall.key) {
+      const since = stall.since ?? now
+      entry = { key: stall.key, since, nextAt: since + stall.firstAfterMs, gap: REPEAT_NOTICE_MS }
+      stallNotices.set(stall.id, entry)
     }
     if (now < entry.nextAt) continue
-    const minutes = Math.max(1, Math.floor((now - entry.since) / 60_000))
-    const text = hung
-      ? 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled: ' + stall + '. It keeps running. '
-        + 'Stop it with TaskStop ' + seat.id + ' if that command will never return.'
-      : 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled (' + minutes + ' min): ' + stall + '. '
-        + 'Stop it with TaskStop ' + seat.id + ' if you do not want to wait.'
+    const text = stall.text(Math.max(1, Math.floor((now - entry.since) / 60_000)))
     entry.nextAt = now + entry.gap
     entry.gap *= 2
     // Never awaited: a submit settles once its prompt enters, which can wait behind a long turn.
@@ -300,7 +315,8 @@ export async function poll($: EngineInterface): Promise<void> {
   }
   for (const id of liveTokenMemos.keys()) if (!shown.some(seat => seat.id === id)) liveTokenMemos.delete(id)
   const now = await $.clock.now()
-  await noticeStalled($, shown, now)
+  const stalls = [...shown.map(seatStall), ...(await nativeAgents($)).map(agentStall)]
+  noticeStalled($, stalls.filter((stall): stall is Stall => stall !== undefined), now)
   if (now - adoptedAt < ADOPT_EVERY_MS) return
   adoptedAt = now
   await $.process.run(['node', join($.plugin.root, 'bin', 'adopt.mjs'), home], { timeoutMs: 60_000 })
