@@ -1,12 +1,13 @@
 // A seat's attempts, as its supervisor reads them from their folders and endpoints, judges and ends them.
 import { join } from 'node:path'
+import { now } from '../clock.mjs'
 import { KILL_DETAIL } from '../core/lifecycle.mjs'
 import { exists, held, lines, readJson, readText } from '../io-node.mjs'
 import { reader } from '../liveness.mjs'
 import { ADAPTERS } from '../vendors/index.mjs'
 
 // What the kernel reports holding a folder is read at most this often per attempt while it holds one.
-const HOLD_CHECK_MS = 10_000
+export const HOLD_CHECK_MS = 10_000
 
 export const listed = rows => rows.map(row => 'pid ' + row.pid + ' (' + row.command + ')').join(', ')
 const runningNote = running => 'These processes were still running when it ended, in its folders or started by its CLI outside its process group, and seat-router does not end them: '
@@ -99,9 +100,9 @@ export const attempts = fx => {
    */
   const leftover = async (n, folder) => {
     if (!await fx.quiet(folder)) return 'running'
-    if (Date.now() - (heldSince.get(n) ?? -Infinity) < HOLD_CHECK_MS) return 'held'
+    if (now() - (heldSince.get(n) ?? -Infinity) < HOLD_CHECK_MS) return 'held'
     if (!held(await fx.holders(usedBy(n), [folder]))) return 'quiet'
-    heldSince.set(n, Date.now())
+    heldSince.set(n, now())
     return 'held'
   }
 
@@ -135,7 +136,7 @@ export const attempts = fx => {
     const folder = attemptDir(n)
     const candidate = seat.candidates[readJson(join(folder, 'attempt.json')).index]
     // A launcher still alive ends its CLI on the attempt's kill file, whatever reading made the supervisor end it.
-    if (KILL_DETAIL[ending.kind] && !exists(join(folder, 'kill'))) fx.writeAtomic(join(folder, 'kill'), JSON.stringify({ reason: ending.kind, at: Date.now() }))
+    if (KILL_DETAIL[ending.kind] && !exists(join(folder, 'kill'))) fx.writeAtomic(join(folder, 'kill'), JSON.stringify({ reason: ending.kind, at: now() }))
     // A launcher writes `exit` just before it ends its group, so a group that is still emptying gets a moment.
     let left = false
     for (let waited = 0; !await fx.quiet(folder); waited += 100) {

@@ -212,18 +212,15 @@ any run of characters and `?` for one character.
   earlier `first` rule goes before one that matches a later rule, and both go before the rest. A
   `first` rule never runs a busy candidate ahead of a free one.
 
-For example, this entry adds an `art` job that runs only on codex and agy, never on a Claude model,
-codex first:
+For example, this entry keeps the shipped `image` job and tries codex first:
 
 ```
-art (layouts, styling, images, diagrams): only codex, only agy, not claude, first codex
+image: first codex
 ```
 
-With it, `seat: standard reviewer art` never runs a Claude model, even on a size whose list starts
-with Claude: `not claude` names the family, so it drops agy's Claude models as well as the `claude`
-CLI. It starts codex while codex and agy are both free, agy's Gemini while codex is busy and agy is
-free, and agy while codex is out. While both are out the mod refuses the seat, naming the job's
-`only` rules.
+With it, `seat: standard reviewer image` still runs only on a model that makes images. It starts
+codex while codex and agy are both free, agy's Gemini while codex is busy and agy is free, and agy
+while codex is out.
 
 An entry for `default` gives its rules to every line that ends without a job word, for example
 `default: not fable`. A line cannot end in the word `default` itself.
@@ -236,12 +233,10 @@ An `image` entry keeps the job's need for a model that makes images. `/seats` li
 the saved setting, and its other entries still apply.
 
 The session's system prompt names only the jobs that every size can run on this machine, with what
-each is for and its rules. It tells the session to send work that fits one of them, other than
-`code`, to a seat with that job instead of doing the work itself, with delegate mode on or off. When
-the mod refuses such a seat, the session tells the person and does not do that work itself.
-`code` goes to a seat only in delegate mode. A line can still use any job you defined. When a job
-and a line leave no candidate, the mod refuses the seat and names the step that emptied the list,
-which is the job's need, its `only` rules or its `not` rules.
+each is for and its rules. It tells the session to send work that makes an image to a seat with the
+`image` job. `code` goes to a seat only in delegate mode. A line can still use any job
+you defined. When a job and a line leave no candidate, the mod refuses the seat and names the step
+that emptied the list, which is the job's need, its `only` rules or its `not` rules.
 
 ## Settings
 
@@ -416,6 +411,15 @@ An owner seat's guard refuses:
 - `git push --mirror` or `--prune`, and `git push --no-verify`.
 - `git reset --hard`, and `git worktree remove` and `move` of any worktree: the mod removes the
   seat's own worktree when the seat ends.
+- Moving a branch checked out in another worktree of the same repository: `git checkout -B`
+  (glued too, as in `-qB<branch>`), `git switch -C` (`--force-create`), `git checkout` or
+  `git switch` of it with `--ignore-other-worktrees` (but with `-b`, `-c` or `--orphan`, which make a
+  new branch), `git worktree add -f` (`--force`) of it, and `git update-ref` (including `-d`) of
+  `refs/heads/<branch>`. For `update-ref` only the seat's own worktree is spared, so a `-C` or `cd`
+  into the main checkout does not let it move the branch held there. Moving the ref under another
+  worktree lets its next commit revert the seat's work. The refusal says to commit on this seat's own
+  branch, `git push origin HEAD` and open a pull request; it suggests `git push origin HEAD:<branch>`
+  only for a branch that is neither a default branch nor another seat's `seat/*` branch.
 - `git clean -f`, `checkout`, `switch`, `restore`, `stash` (but `list` and `show`), `rm` and `reset`
   run outside this seat's folder: after a `cd`, through `-C` or `--work-tree`, or at an absolute
   path. Inside the folder they run, combined with anything.
@@ -489,7 +493,8 @@ bucket only, so it keeps to one line.
 While seats or subagents run, it shows a `×N` button that opens the seats pane. When the session reports an
 autopilot queue through the mod's `queue` tool, the band also shows the queue's progress, titled
 `Queue · <label>` with the label the session passed, or `Autopilot queue`, so it never reads as a seat count.
-The mod clears the queue when the main turn ends with no seat or subagent still running.
+The mod clears the queue when the main turn ends with no seat or subagent still running, and checks on its
+poll that `mcp__seat-router__queue` is still listed, registering it again if the engine drops it.
 
 `/seats` opens or closes the pane, with one card per agent working for this conversation: its seats,
 and the subagents (nested ones included) and workflow agents Claude Code starts itself. Each card's

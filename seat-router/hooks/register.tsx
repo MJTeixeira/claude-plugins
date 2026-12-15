@@ -29,7 +29,7 @@ import { decide, delegateReason, noteComposed, quotaLines, refreshBand, refreshQ
 import { agentActed, agentCard, agentEnded, agentSpawned, agentStepped, agentToolDone, LISTED_RUNNING, nativeAgents } from './agents'
 import { isSeatId } from '../bin/core/layout.mjs'
 import { FACTS } from '../bin/vendors/index.mjs'
-import { candidateSet, capableWords, CODE_JOB, jobWords, ruleText, SHIPPED_JOBS } from '../bin/core/policy.mjs'
+import { candidateSet, capableWords, CODE_JOB, IMAGE_JOB, jobWords, ruleText, SHIPPED_JOBS } from '../bin/core/policy.mjs'
 
 const seatsState = atom({ plugin: 'seat-router', key: 'seats' } as const, [], { shape: 'seat-display-3' })
 const quotasState = atom({ plugin: 'seat-router', key: 'quotas' } as const, {}, { shape: 'quota-states-1' })
@@ -61,12 +61,9 @@ const jobSentence = (jobs: readonly string[], all: readonly Candidate[], policie
     ]
     return '`' + job + '`' + (parts.length === 0 ? '' : ' (' + parts.join('; ') + ')')
   })
-  const handed = jobs.filter(job => job !== CODE_JOB).map(job => '`' + job + '`')
   return ' A job, the optional last word, sends the seat only to models that can do that work and follows its rules: '
     + shown.join(', ') + '. A line without one runs on any of its size\'s models.'
-    + (handed.length === 0 ? '' : ' Send work that fits ' + [handed.slice(0, -1).join(', '), handed.at(-1)].filter(Boolean).join(' or ')
-      + ' to a seat whose line ends in that job instead of doing it yourself, whether or not delegate mode is on.'
-      + ' When the mod refuses such a seat, tell the person it was refused and why, and do not do that job\'s work yourself.')
+    + (jobs.includes(IMAGE_JOB) ? ' Send work that makes an image to a seat whose line ends in `' + IMAGE_JOB + '`.' : '')
 }
 
 const seatRules = (vendors: readonly ExternalVendor[], usable: Usable, mixFanouts: boolean, accounts: readonly string[], jobs: readonly string[], policies: Policies): string => {
@@ -145,6 +142,26 @@ const QUEUE_SCHEMA = {
   required: ['done', 'running', 'pending'],
   additionalProperties: false,
 } as const
+
+const QUEUE_TOOL_NAME = 'mcp__seat-router__queue'
+const QUEUE_TOOL = {
+  name: 'queue',
+  description: 'Update autopilot queue progress. Call whenever the autopilot queue changes; set done, running, and pending all to 0 to clear it. '
+    + '`now` names the task in progress, a few words.',
+  inputSchema: QUEUE_SCHEMA,
+  isDeferred: false,
+} as const
+
+// A dropped tool comes back at the next poll; singleFlight drops a failed list or register until the next tick.
+async function ensureQueueTool($: EngineInterface): Promise<void> {
+  if (!(await $.tool.list()).some(tool => tool.name === QUEUE_TOOL_NAME)) await $.tool.register(QUEUE_TOOL)
+}
+
+// The tool check runs beside the seat poll, so a list or register that never answers cannot hold up reports.
+function pollTick($: EngineInterface): Promise<void> {
+  void singleFlight('queue-tool', () => ensureQueueTool($))
+  return singleFlightPoll($)
+}
 
 let elapsedTick: Timer | undefined
 
@@ -381,7 +398,7 @@ async function askJobs($: EngineInterface, accounts: Record<string, string>, lin
   const question = 'Jobs: a seat line\'s optional last word sends the seat only to models that can do that work. Shipped: '
     + jobWords(SHIPPED_JOBS).map(job => job + ' (' + SHIPPED_JOBS[job]?.description + ')').join(', ') + '. Your jobs now: ' + (current || 'none') + '. '
     + 'Under Other, type `<job> [(<what it is for>)]: <rule>, ...` entries separated by `;`, a rule being only, not or first '
-    + 'and a CLI, family, account or model pattern, as in `art (layouts, styling, images, diagrams): only codex, only agy, not claude, first codex`.'
+    + 'and a CLI, family, account or model pattern, as in `image: first codex`.'
   let answer: string
   try {
     answer = await $.ui.ask(question, { header: 'Jobs', options: [KEEP_JOBS, NO_JOBS] })
@@ -473,18 +490,12 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     if (await isSeat($)) return next(e)
     await $.command.register({ name: 'seats', description: 'Show or hide the seats of this session; `/seats setup` picks the models each size tries first and delegate mode' })
-    await $.tool.register({
-      name: 'queue',
-      description: 'Update autopilot queue progress. Call whenever the autopilot queue changes; set done, running, and pending all to 0 to clear it. '
-        + '`now` names the task in progress, a few words.',
-      inputSchema: QUEUE_SCHEMA,
-      isDeferred: false,
-    })
+    await $.tool.register(QUEUE_TOOL)
     // Neither holds up the session: a failed prune waits for the next start, and a failed probe writes no
     // answer, so reviewers run the unelevated sandbox.
     void pruneSeats($).catch(() => undefined)
     void probeSandboxes($).catch(() => undefined)
-    $.clock.every(5_000, () => singleFlightPoll($))
+    $.clock.every(5_000, () => pollTick($))
     void singleFlightPoll($)
     $.clock.every(BAND_EVERY_MS, () => band($))
     $.clock.every(REFRESH_EVERY_MS, () => refresh($))

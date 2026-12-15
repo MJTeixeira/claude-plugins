@@ -22,6 +22,7 @@ import net from 'node:net'
 import { delimiter, dirname, join, parse } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { claudeConfigEnv, withoutClaudeAuth } from './claude-auth.mjs'
+import { after, every, offset } from './clock.mjs'
 import { command } from './command.mjs'
 import { LAUNCHER_CHECK_MS, LAUNCHER_GRACE_MS, claimFile, createdAt, outsideRecorder, taskkillTree, withoutVariables } from './liveness.mjs'
 
@@ -95,8 +96,10 @@ const end = reason => {
   if (WIN) {
     taskkillTree(cli.pid).then(() => finish({ code: null, killed: reason }))
   } else {
+    // The grace starts once the SIGINT is sent; a test clock moved since just before the send is not counted in it.
+    const moves = offset()
     cli.kill('SIGINT')
-    setTimeout(() => finish({ code: null, killed: reason }), LAUNCHER_GRACE_MS)
+    after(LAUNCHER_GRACE_MS, () => finish({ code: null, killed: reason }), moves)
   }
 }
 
@@ -132,7 +135,7 @@ try {
 
 if (!claimFile(file('started'), JSON.stringify({ pid: process.pid }))) process.exit(0)
 
-setInterval(check, LAUNCHER_CHECK_MS)
+every(LAUNCHER_CHECK_MS, check)
 
 check()
 
@@ -169,7 +172,7 @@ const startCli = () => {
   cli.on('exit', (code, signal) => finish({ code, signal, ...(ending ? { killed: ending } : {}) }))
   if (cli.pid === undefined) return
   writeAtomic(file('cli.json'), JSON.stringify({ pid: cli.pid }))
-  if (!WIN) setInterval(() => { if (!finished) recordOutside(cli.pid, process.pid, false).catch(said) }, LAUNCHER_CHECK_MS)
+  if (!WIN) every(LAUNCHER_CHECK_MS, () => { if (!finished) recordOutside(cli.pid, process.pid, false).catch(said) })
   if (WIN) {
     // A rewrite that fails (a scanner holding the file) keeps the pid-only record, which reads the CLI running while any
     // process has its pid: the seat holds its resources longer, and the launcher lives on to end its CLI.

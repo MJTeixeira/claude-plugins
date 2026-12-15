@@ -1,5 +1,6 @@
 // How a supervisor ends a running attempt: by the attempt's kill file, then its launcher's endpoint, then signals.
 import { join } from 'node:path'
+import { now, offset, timeAt } from '../clock.mjs'
 import { KILL_DETAIL } from '../core/lifecycle.mjs'
 import { exists, readJson } from '../io-node.mjs'
 import { LAUNCHER_CHECK_MS, LAUNCHER_GRACE_MS, outsideRecorder } from '../liveness.mjs'
@@ -33,8 +34,8 @@ export const killer = (fx, attempts) => {
   return async ({ n, why }) => {
     const folder = attempts.attemptDir(n)
     const path = join(folder, 'kill')
-    if (!exists(path)) fx.writeAtomic(path, JSON.stringify({ reason: why, at: Date.now() }))
-    const since = readJson(path)?.at ?? Date.now()
+    if (!exists(path)) fx.writeAtomic(path, JSON.stringify({ reason: why, at: now() }))
+    const since = readJson(path)?.at ?? now()
     const reading = attempts.readings.get(n)
     const record = readJson(join(folder, 'attempt.json'))
     if (reading?.state === 'starting' && attempts.startedOf(folder) === 'absent') {
@@ -45,10 +46,10 @@ export const killer = (fx, attempts) => {
       await attempts.readerOf(n, record).read({ kill: true })
       return tick()
     }
-    if (Date.now() - since < KILL_PATIENCE_MS) return tick()
+    if (now() - since < KILL_PATIENCE_MS) return tick()
     const at = signalledAt.get(n)
     if (at !== undefined) {
-      if (Date.now() - at < UNENDED_MS) return tick()
+      if (now() - at < UNENDED_MS) return tick()
       return attempts.endAttempt(n, { kind: why, detail: KILL_DETAIL[why], text: '', endedAt: Date.now(), left: true,
         note: 'Its CLI may still be running: its launcher did not answer and could not be ended.' })
     }
@@ -64,16 +65,18 @@ export const killer = (fx, attempts) => {
       if (typeof cli === 'number') await recordOutside(n, cli, pid)
       const asked = interrupted.get(n)
       if (typeof cli === 'number' && asked === undefined) {
-        if (await proof.signal(() => { try { fx.interrupt(cli) } catch {} })) interrupted.set(n, Date.now())
+        // The grace starts once the SIGINT is sent; a test clock moved since just before the send is not counted in it.
+        const moves = offset()
+        if (await proof.signal(() => { try { fx.interrupt(cli) } catch {} })) interrupted.set(n, timeAt(moves))
         return tick()
       }
-      if (asked !== undefined && Date.now() - asked < LAUNCHER_GRACE_MS) return tick()
+      if (asked !== undefined && now() - asked < LAUNCHER_GRACE_MS) return tick()
     }
     const sent = await proof.signal(async () => {
       if (fx.win) await fx.killWindowsTree(pid)
       else try { fx.signalGroup(pid) } catch {}
     })
-    if (sent) signalledAt.set(n, Date.now())
+    if (sent) signalledAt.set(n, now())
     return tick()
   }
 }
