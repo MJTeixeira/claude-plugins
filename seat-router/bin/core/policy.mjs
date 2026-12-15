@@ -12,13 +12,14 @@
 
 export const DEFAULT_JOB = 'default'
 export const CODE_JOB = 'code'
+export const IMAGE_JOB = 'image'
 export const SESSION_ACCOUNT = 'session'
 
 /** @type {Policies} */
 export const SHIPPED_JOBS = {
   [DEFAULT_JOB]: { needs: [], only: [], not: [], first: [] },
   [CODE_JOB]: { needs: [], only: [], not: [], first: [], description: 'writes or fixes code' },
-  image: { needs: ['image-generation'], only: [], not: [], first: [], description: 'makes images' },
+  [IMAGE_JOB]: { needs: ['image-generation'], only: [], not: [], first: [], description: 'makes images' },
 }
 
 export const jobWords = policies => Object.keys(policies).filter(job => job !== DEFAULT_JOB)

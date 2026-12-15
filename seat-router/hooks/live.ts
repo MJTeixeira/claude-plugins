@@ -163,8 +163,8 @@ async function listNames($: EngineInterface, dir: string): Promise<string[]> {
   }
 }
 
-async function liveEntries($: EngineInterface): Promise<LiveEntry[]> {
-  const live = join(await seatHome($), 'live')
+async function liveEntries($: EngineInterface, home: string): Promise<LiveEntry[]> {
+  const live = join(home, 'live')
   const entries = await Promise.all((await listNames($, live)).filter(name => name.endsWith('.json'))
     .map(async name => asObject(readJson(await readText($, join(live, name)))) as LiveEntry | undefined))
   return entries.filter((entry): entry is LiveEntry => typeof entry?.id === 'string' && typeof entry.dir === 'string')
@@ -302,8 +302,8 @@ function noticeStalled($: EngineInterface, stalls: readonly Stall[], now: number
 export async function poll($: EngineInterface): Promise<void> {
   const home = await seatHome($)
   const ids = await lineage($)
-  await deliverMail($, ids)
-  const shown = (await liveEntries($)).filter(entry => ids.includes(entry.sessionId)).map((entry): Shown => ({ ...entry, startedAt: entry.createdAt }))
+  await deliverMail($, home, ids)
+  const shown = (await liveEntries($, home)).filter(entry => ids.includes(entry.sessionId)).map((entry): Shown => ({ ...entry, startedAt: entry.createdAt }))
   for (const seat of shown) {
     watched.add(seat.id)
     await putSeat($, seat, await liveTokens($, seat), await readActivity($, seat))

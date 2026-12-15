@@ -63,6 +63,7 @@ export type TakenWords = {
 export type Capability = 'image-generation';
 export declare const DEFAULT_JOB = "default";
 export declare const CODE_JOB = "code";
+export declare const IMAGE_JOB = "image";
 export declare const SESSION_ACCOUNT = "session";
 /** @type {Policies} */
 export declare const SHIPPED_JOBS: Policies;

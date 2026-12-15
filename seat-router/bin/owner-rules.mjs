@@ -67,6 +67,109 @@ const FORCE_REASON = 'Force-push only onto the branch checked out here, and neve
   + '--force-with-lease may update another branch of yours.'
 const HOOKS_REASON = 'Push with the repository\'s own push hooks: no --no-verify.'
 const DELETE_BRANCH_REASON = name => `Delete only a branch this seat created or checked out, never a default branch: ${name} is not one.`
+// A default branch or another seat's branch (ctx.kept) is never a push target: the advice there is a pull request.
+const HELD_BRANCH_REASON = (name, ctx) => `Do not move branch ${name}: another worktree has it checked out, and moving its ref under that worktree lets its next commit revert your work. `
+  + 'Commit on this seat\'s own branch, push it with git push origin HEAD, and open a pull request'
+  + (ctx.kept(name) ? '.' : ` (or, to update ${name} itself, git push origin HEAD:${name}).`)
+
+// How git checkout, git switch and git worktree add take a branch: the short options whose value is glued or the next
+// word, the long ones with a value, the option that moves the named branch outright, the ones that make a new branch
+// (a start point they name is not moved), the one that checks out a branch another worktree has, and which plain word
+// names that branch.
+const BRANCH_OPTIONS = {
+  checkout: { short: 'bBU', values: ['--orphan', '--conflict', '--pathspec-from-file', '--unified', '--inter-hunk-context'],
+    force: ['-B'], creates: ['-b', '--orphan', '--detach'], ignores: ['--ignore-other-worktrees'], at: 0 },
+  switch: { short: 'cC', values: ['--create', '--force-create', '--orphan', '--conflict'],
+    force: ['-C', '--force-create'], creates: ['-c', '--create', '--orphan', '--detach', '-d'], ignores: ['--ignore-other-worktrees'], at: 0 },
+  'worktree add': { short: 'bB', values: ['--reason'],
+    force: ['-B'], creates: ['-b', '--orphan', '--detach', '-d'], ignores: ['-f', '--force'], at: 1 },
+}
+
+// The options one word gives: `--name=value`, `--name`, or a short cluster read letter by letter, where a letter that
+// takes a value ends it (`-qBname` is -q, then -B with the value name; `-bfooB` is -b with the value fooB).
+const optionsOf = (arg, short) => {
+  if (arg.startsWith('--')) {
+    const at = arg.indexOf('=')
+    return at === -1 ? [{ name: arg }] : [{ name: arg.slice(0, at), value: arg.slice(at + 1) }]
+  }
+  const found = []
+  for (let index = 1; index < arg.length; index += 1) {
+    const name = '-' + arg[index]
+    if (!short.includes(arg[index])) {
+      found.push({ name })
+      continue
+    }
+    const glued = arg.slice(index + 1)
+    found.push(glued ? { name, value: glued } : { name })
+    break
+  }
+  return found
+}
+
+/**
+ * Branches checked out in other worktrees of the same repository, from `git worktree list --porcelain`.
+ * Excludes the worktree rooted at `currentTop`.
+ */
+export const parseHeldBranches = (porcelain, currentTop, path = nodePath) => {
+  if (!currentTop) return []
+  const here = real(currentTop, path)
+  if (here === null) return []
+  const hereKey = folded(here, path)
+  const held = []
+  let worktree
+  for (const line of porcelain.split(/\r?\n/)) {
+    if (line === '') worktree = undefined
+    else if (line.startsWith('worktree ')) worktree = line.slice('worktree '.length)
+    else if (line.startsWith('branch refs/heads/') && worktree !== undefined) {
+      const resolved = real(worktree, path)
+      if (resolved !== null && folded(resolved, path) !== hereKey) {
+        held.push(line.slice('branch refs/heads/'.length))
+      }
+    }
+  }
+  return held
+}
+
+// The branch a git command would move, or check out, even when another worktree has it checked out, or undefined.
+const movedBranch = (sub, rest) => {
+  const key = sub === 'worktree' && rest[0] === 'add' ? 'worktree add' : sub
+  const spec = Object.hasOwn(BRANCH_OPTIONS, key) ? BRANCH_OPTIONS[key] : undefined
+  if (spec !== undefined) {
+    const words = sub === 'worktree' ? rest.slice(1) : rest
+    let ignores = false
+    let creates = false
+    const plain = []
+    for (let index = 0; index < words.length; index += 1) {
+      const arg = words[index]
+      if (arg === '--') break
+      if (!arg.startsWith('-') || arg === '-') {
+        plain.push(arg)
+        continue
+      }
+      for (const { name, value } of optionsOf(arg, spec.short)) {
+        const takes = (name.length === 2 && spec.short.includes(name[1])) || spec.values.includes(name)
+        const given = value ?? (takes ? words[++index] : undefined)
+        if (spec.force.includes(name)) return given
+        if (spec.creates.includes(name)) creates = true
+        if (spec.ignores.includes(name)) ignores = true
+      }
+    }
+    return ignores && !creates ? plain[spec.at] : undefined
+  }
+  if (sub === 'update-ref') {
+    for (let index = 0; index < rest.length; index += 1) {
+      const arg = rest[index]
+      if (arg === '--') {
+        const ref = rest[index + 1]
+        return ref?.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : undefined
+      }
+      if (arg === '-m') { index += 1; continue }
+      if (arg.startsWith('-')) continue
+      return arg.startsWith('refs/heads/') ? arg.slice('refs/heads/'.length) : undefined
+    }
+  }
+  return undefined
+}
 
 // Why a push is refused: it deletes a branch that is not this seat's (see ctx.mine), forces a branch that stays (see
 // ctx.kept) or another branch than `branch` with more than a lease, skips the push hooks, or mirrors or prunes.
@@ -159,6 +262,14 @@ export const ownerRefusal = ({ program: name, argv, folder: at, lookup, isSet },
     if (discards(sub, rest) && ctx.seat !== undefined && folder !== null && !within(folder, ctx.seat, path)) {
       return `Run git ${sub} only inside this seat's folder, ${ctx.seat}: this line runs it in ${folder}.`
     }
+    const moved = movedBranch(sub, rest)
+    if (moved !== undefined && folder !== null) {
+      const target = branchOf(expand(moved, lookup) ?? moved)
+      // update-ref names the ref outright, so it moves a branch from the worktree that has it too (a -C or cd into the
+      // main checkout): only this seat's own worktree is spared. With no seat folder known, the folder it runs in is.
+      const spared = sub === 'update-ref' ? ctx.tree : undefined
+      if (ctx.heldBranches(folder, spared).includes(target)) return HELD_BRANCH_REASON(target, ctx)
+    }
     if (sub === 'branch') {
       const flags = rest.map(shortFlags).join('')
       const forced = flags.includes('D') || ((flags.includes('d') || rest.includes('--delete')) && (flags.includes('f') || rest.includes('--force')))
@@ -187,14 +298,14 @@ export const ownerRefusal = ({ program: name, argv, folder: at, lookup, isSet },
   return undefined
 }
 
-/** @typedef {{ cwd?: string, branch?: () => string, checkedOut?: () => string[], path?: typeof nodePath, own?: string, env?: Record<string, string | undefined>, bash?: boolean, main?: string[] }} GuardOptions */
+/** @typedef {{ cwd?: string, branch?: () => string, checkedOut?: () => string[], heldBranches?: (dir?: string, spared?: string) => string[], path?: typeof nodePath, own?: string, env?: Record<string, string | undefined>, bash?: boolean, main?: string[] }} GuardOptions */
 
 /**
  * What every check of a line reads: the folders a forced recursive delete keeps, the seat's folder and worktree, the
  * branches a force push keeps, and the branches this seat may delete.
  * @param {GuardOptions} options
  */
-export const ownerContext = ({ branch = () => '', checkedOut = () => [], path = nodePath, own, env = {}, bash = false, main = [] }) => {
+export const ownerContext = ({ branch = () => '', checkedOut = () => [], heldBranches = () => [], path = nodePath, own, env = {}, bash = false, main = [] }) => {
   const suffix = own === undefined ? undefined : /^seat[.-]([^.]+)$/.exec(path.basename(own))?.[1]
   const seatBranch = suffix === undefined ? undefined : `seat/seat-${suffix}`
   const seat = own === undefined ? undefined : path.resolve(own)
@@ -208,6 +319,7 @@ export const ownerContext = ({ branch = () => '', checkedOut = () => [], path = 
     temp: [env.TMPDIR, env.TEMP, env.TMP, ...(path === nodePath ? [tmpdir()] : []), ...(path.sep === '/' ? ['/tmp'] : [])]
       .filter(Boolean).map(dir => path.resolve(dir)),
     branch,
+    heldBranches,
     kept: name => DEFAULT_BRANCHES.includes(name) || (name.startsWith('seat/') && name !== seatBranch),
     mine: name => !DEFAULT_BRANCHES.includes(name) && (name === seatBranch || name === branch() || checkedOut().includes(name)),
   }
@@ -224,8 +336,8 @@ export const firstRefusal = (line, cwd, ctx, refusal) => {
 
 /**
  * Why an owner seat's command line is refused, or undefined when it may run. `branch()` gives the branch checked out
- * where it runs, `checkedOut()` the branches its worktree checked out before; `own` is the seat's folder, unknown for a Claude subagent owner, whose hook input carries the parent
- * session's folder; `main` the main checkouts; `env` the hook's environment, whose variables a folder or target expands
+ * where it runs, `checkedOut()` the branches its worktree checked out before; `own` is the seat's folder, which every seat seat-router
+ * launches passes as --own (with none, the guard knows no seat folder); `main` the main checkouts; `env` the hook's environment, whose variables a folder or target expands
  * with; `bash` says the line runs in Claude Code's Bash tool, a POSIX shell on every host; `path` is node:path, or
  * path.win32 to decide as Windows does.
  * @param {string} line

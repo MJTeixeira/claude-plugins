@@ -35,34 +35,142 @@ export const prsIn = content => {
 
 /** The verbs that make a sentence a request when they start it. Words that reports use as nouns (check, deploy, fix, review) are left out. */
 const REQUEST_VERBS = new Set(['add', 'answer', 'approve', 'close', 'confirm', 'decide', 'investigate', 'let', 'look', 'merge', 'rebase', 'reply',
-  'restart', 'send', 'share', 'tell', 'verify'])
+  'post', 'restart', 'send', 'share', 'tell', 'verify'])
 
 /**
- * Whether a message asks something. Its text, without mentions, links and code, holds a question mark, the word "please" or "kindly",
- * or a sentence that starts with a request verb, unless the verb is a `Word:` heading.
+ * Text without code (a fenced block, and an inline span between equal runs of backticks; a run with no match is text), then without what it quotes (a span in
+ * straight or curly double quotes on one line, a `>` line, and a `>>>` block to the end), then without links.
  */
-/** Text without what it quotes: a span in straight or curly double quotes on one line, a `>` line, and a `>>>` block to the end. */
-const unquoted = content => String(content).replace(/^>>> [\s\S]*/m, ' ').replace(/^> .*$/gm, ' ').replace(/"[^"\n]*"|“[^”\n]*”/g, ' ')
+const plain = content => String(content).replace(/```[\s\S]*?```|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, ' ').replace(/^>>> [\s\S]*/m, ' ')
+  .replace(/^> .*$/gm, ' ').replace(/"[^"\n]*"|“[^”\n]*”/g, ' ').replace(/https?:\/\/\S+/g, ' ')
+
+/** Text outside mentions says something when it holds a letter or a digit and is not a list number alone (`1.`, `(2)`). */
+const says = text => /[\p{L}\p{N}]/u.test(text) && !/^\s*\(?\d+[.)]\s*$/.test(text)
+
+/** Text made only of PR numbers (`#371`, `vps-admin#390`) and heading or list marks (`#371:`, `(#371)`): it says something, but it is not the news an ask follows. */
+const PRS_ONLY = /^[\s,.:;\-–—()!?]*(?:[\w.-]*#\d+[\s,.:;\-–—()!?]*)+$/u
 
 const mentionIds = text => new Set([...text.matchAll(/<@!?(\d+)>/g)].map(match => match[1]))
 
+/** What may come before a sentence's first word: spaces, list bullets and numbers, and the marks around them. */
+const LEAD = /^[\s\-*>•·◦▪‣—–\d.),:(]*/u
+/** A greeting or a connective before the bots a sentence speaks to, as in `Hi <@id>, please ...`, `Also <@id>, ...` or `Hi helper, ...`. */
+const GREETING = /^(?:hi|hello|hey|thanks|thank you|ok|okay|oi|olá|also|and|so|then|next|now|plus|finally|but)[,!]?\s+/iu
+/** One mention at the start of a sentence, written `<@id>`, `Name (<@id>)` or a relay's `Name (Name (<@id>))`, with the commas, colon, slash, "and", "&" or "e" after it. */
+const LEADING_MENTION = /^(?:[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)? \(){0,2}<@!?(\d+)>\){0,2}[\s,:;—–/]*(?:(?:and|&|e)\s+)?/u
+/** A mention that closes a sentence after a comma, as in `Can you check it, <@id>?`. */
+const CLOSING_MENTION = /,\s*<@!?(\d+)>\s*[?!.]?\s*$/
+/** What joins two names in a list: a comma (with or without a following "and", "&" or "e"), a slash, "and", "&" or "e". */
+const NAME_JOIN = /^\s*(?:,\s*(?:&|(?:and|e)\b)?|\/|&|and\b|e\b)\s*/i
+
 /**
- * The ids a message addresses: its mentions, less those written only inside quoted text, which are someone else's words.
- * A mention the text never writes, such as a reply's ping, stays.
+ * Who a sentence speaks to, the rest of it after them, and whether a closing mention won it (`closing`); undefined when it speaks to no one.
+ * A sentence speaks to a mention that closes it after a comma, over the mentions that start it only in a question; else to the mentions
+ * that start it, after a greeting or a connective; else to a list of mentioned bots' names in `message.names` that ends with a colon
+ * (`construct, vps-admin: ...`), or one such name and a comma (`helper, please ...`). Only an id in `addressable` counts, never the
+ * author; a sentence whose speaking mentions all fail that speaks to no bot but still starts a part.
  */
-const addressed = message => {
-  const written = mentionIds(String(message.content))
-  const outside = mentionIds(unquoted(message.content))
-  return new Set(message.mentions.filter(id => !written.has(id) || outside.has(id)))
+const speaksTo = (sentence, message, addressable) => {
+  const counts = id => id !== message.author && addressable.has(id)
+  let rest = sentence.replace(LEAD, '').replace(GREETING, '')
+  const ids = []
+  const heads = []
+  for (let match = LEADING_MENTION.exec(rest); match; match = LEADING_MENTION.exec(rest)) {
+    heads.push(match[1])
+    if (counts(match[1])) ids.push(match[1])
+    rest = rest.slice(match[0].length)
+  }
+  const closing = CLOSING_MENTION.exec(rest)
+  if (closing && (!heads.length || closing[0].includes('?'))) return { ids: counts(closing[1]) ? [closing[1]] : [], rest, closing: true }
+  if (heads.length) return { ids, rest }
+  const named = Object.entries(message.names ?? {}).filter(([id]) => addressable.has(id))
+    .flatMap(([id, names]) => names.map(name => [name.toLowerCase(), id])).sort((a, b) => b[0].length - a[0].length)
+  const nameAt = text => named.find(([name]) => text.toLowerCase().startsWith(name) && !/^[\p{L}\p{N}_-]/u.test(text.slice(name.length)))
+  let list = 0
+  for (let hit = nameAt(rest); hit; hit = nameAt(rest)) {
+    list++
+    if (hit[1] !== message.author && !ids.includes(hit[1])) ids.push(hit[1])
+    rest = rest.slice(hit[0].length)
+    const join = NAME_JOIN.exec(rest)
+    if (!join || !nameAt(rest.slice(join[0].length))) break
+    rest = rest.slice(join[0].length)
+  }
+  if (ids.length && (/^\s*:/.test(rest) || (list === 1 && /^\s*,/.test(rest)))) return { ids, rest: rest.replace(/^\s*[:,]/, '') }
+  return undefined
 }
 
+/**
+ * The ids a message asks something of. Outside code, quotes and links, a sentence that speaks to bots (see `speaksTo`) starts their
+ * part, which runs to the next part. A part that asks, read after the bots it speaks to, makes its bots owe. A part that asks nothing
+ * lends its bots to the next part that asks when it is mentions alone, or when it is one sentence and that part's first sentence asks
+ * nothing (the ask follows news for several bots, and a sentence of PR numbers alone is no news); a longer part ends the lending,
+ * and a part for no bot takes none. Text before the first part that asks makes every part's bots owe. A mention inside a sentence
+ * addresses no one, unless no part has a bot: then an asking message speaks to every mention written outside code and quotes that
+ * starts no sentence, except one inside a part that a leading mention addressed and whose first sentence asks: that ask stays with
+ * its bot. A mention written only inside code or quotes addresses no one, by mention or by name. A mention the text never writes,
+ * such as a reply's ping, owes when the message asks.
+ */
+const askedOf = message => {
+  const content = String(message.content)
+  const written = mentionIds(content)
+  const text = plain(content)
+  const outside = mentionIds(text)
+  const addressable = new Set(message.mentions.filter(id => !written.has(id) || outside.has(id)))
+  const asked = new Set(asks(content) ? message.mentions.filter(id => !written.has(id)) : [])
+  const parts = []
+  const inPreamble = []
+  let preamble = ''
+  for (const sentence of text.split(/(?<=[.!?;](?=\s|$)|\n)/)) {
+    const speaks = speaksTo(sentence, message, addressable)
+    const own = speaks?.rest ?? sentence
+    const words = own.replace(/<@[!&]?\d+>/g, '')
+    const said = says(words)
+    const news = said && !PRS_ONLY.test(words)
+    const inner = [...mentionIds(own)]
+    if (speaks) parts.push({ ids: speaks.ids, closing: speaks.closing, text: own, said: Number(said), first: news ? own : '', inner })
+    else if (parts.length) {
+      const part = parts.at(-1)
+      part.text += sentence
+      part.said += Number(said)
+      if (news && !part.first) part.first = sentence
+      part.inner.push(...inner)
+    } else {
+      preamble += sentence
+      inPreamble.push(...inner)
+    }
+  }
+  if (!parts.some(part => part.ids.length)) {
+    const unaddressed = parts.filter(part => part.closing || !asks(part.first)).flatMap(part => part.inner)
+    if (asks(content)) for (const id of [...inPreamble, ...unaddressed]) if (addressable.has(id)) asked.add(id)
+    return asked
+  }
+  if (asks(preamble)) for (const id of parts.flatMap(part => part.ids)) asked.add(id)
+  let waiting = []
+  for (const part of parts) {
+    if (asks(part.text)) {
+      const lent = !part.ids.length ? [] : asks(part.first) ? waiting.filter(lender => !lender.said) : waiting
+      for (const id of [...lent.flatMap(lender => lender.ids), ...part.ids]) asked.add(id)
+      waiting = []
+    } else waiting = part.said <= 1 ? [...waiting, part] : []
+  }
+  return asked
+}
+
+/** A request verb that starts a sentence, after its bullets, or after a leading if-, when-, once-, after- or before-clause and its comma. */
+const STARTS = [/^[\s\-*>•·◦▪‣\d.),:(]*([a-z']+)(?![\w'-])(:?)/i, /^\W*(?:if|when|once|after|before|as soon as)\b[^,]*,\s*([a-z']+)(?![\w'-])(:?)/i]
+
+/**
+ * Whether a message asks something. Its text, without code, quotes, links and mentions, holds a question mark, the word "please" or
+ * "kindly" (not before don't, do not, never or not, unless "forget" follows), or a sentence that starts with a request verb, unless the
+ * verb is a `Word:` heading.
+ */
 export const asks = content => {
-  const text = unquoted(content).replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/<@[!&]?\d+>/g, ' ')
+  const text = plain(content).replace(/<@[!&]?\d+>/g, ' ').replace(/\b(?:please|kindly)(?=\s+(?:do\s+not|don['’]t|never|not)\b(?!\s+forget\b))/gi, ' ')
   if (text.includes('?') || /\b(please|kindly)\b/i.test(text)) return true
-  return text.split(/[.!;\n]+/).some(sentence => {
-    const start = /^[\s\-*>\d),:]*([a-z']+)(:?)/i.exec(sentence)
-    return Boolean(start) && !start[2] && REQUEST_VERBS.has(start[1].toLowerCase())
-  })
+  return text.split(/[.!;\n]+/).some(sentence => STARTS.some(start => {
+    const match = start.exec(sentence)
+    return Boolean(match) && !match[2] && REQUEST_VERBS.has(match[1].toLowerCase())
+  }))
 }
 
 /** An item's key:`<thread>:<owner id>:<waiter id>:<kind>`. One item per key. */
@@ -100,8 +208,8 @@ export const TRANSITIONS = [
 
 /**
  * The pure core. `ledger` is `{items, cursors, startedAt}`. `messages` are the new messages, oldest first:
- * `{id, conversation, guild, author, mentions, content, at}` with ids as strings. A message older than `startedAt` only moves its
- * conversation's cursor. `prState` maps a PR url to `OPEN`, `MERGED`, `CLOSED` or `unknown`. Returns the next ledger and the posts to
+ * `{id, conversation, guild, author, mentions, names, content, at}` with ids as strings, where the optional `names` maps a mentioned id
+ * to its Discord names. A message older than `startedAt` only moves its conversation's cursor. `prState` maps a PR url to `OPEN`, `MERGED`, `CLOSED` or `unknown`. Returns the next ledger and the posts to
  * make, each naming the stage it moved its item from so a failed post can put it back.
  */
 export const fold = (ledger, messages, now, prState, config) => {
@@ -130,8 +238,8 @@ export const fold = (ledger, messages, now, prState, config) => {
           : { key, ...item, prs: prs.map(pr => ({ ...pr })), since: message.at, stage: 'open' })
       }
     }
-    if (!listens(message.author) || !asks(message.content)) continue
-    for (const id of addressed(message)) {
+    if (!listens(message.author)) continue
+    for (const id of askedOf(message)) {
       if (!listens(id) || id === message.author || answered.has(id)) continue
       const item = { thread: place, guild: message.guild, owner: id, waiter: message.author, kind: 'reply' }
       const key = keyOf(item)
@@ -434,6 +542,7 @@ const run = async (config, token, { fetch, gh, time, log, sleep }) => {
       learn(wire.author)
       for (const user of wire.mentions ?? []) learn(user)
       messages.push({ id: wire.id, conversation: place.id, guild: place.guild, author: wire.author.id, mentions: (wire.mentions ?? []).map(user => user.id),
+        names: Object.fromEntries((wire.mentions ?? []).map(user => [user.id, [user.username, user.global_name].filter(Boolean)])),
         content: wire.content ?? '', at: wire.timestamp })
     }
   }

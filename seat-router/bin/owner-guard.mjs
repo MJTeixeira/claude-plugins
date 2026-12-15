@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import nodePath from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { guard } from './owner-rules.mjs'
+import { guard, parseHeldBranches } from './owner-rules.mjs'
 import { patchFiles, reviewerFileGuard, reviewerGuard } from './reviewer-rules.mjs'
 
 export { guard, patchFiles, reviewerFileGuard, reviewerGuard }
@@ -56,12 +56,24 @@ if (invoked()) {
   const own = values('--own')[0]
   const reviewer = process.argv.includes('--reviewer')
   const git = (...args) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true }).stdout?.trim() ?? ''
+  const heldCache = new Map()
+  // The branches other worktrees of `dir`'s repository have checked out: other than `spared`'s, or else `dir`'s own.
+  const heldBranches = (dir = cwd, spared) => {
+    const key = dir + '\0' + (spared ?? '')
+    if (heldCache.has(key)) return heldCache.get(key)
+    const top = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true }).stdout?.trim() ?? ''
+    const list = top ? (spawnSync('git', ['-C', dir, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).stdout ?? '') : ''
+    const result = top ? parseHeldBranches(list, spared ?? top, nodePath) : []
+    heldCache.set(key, result)
+    return result
+  }
   // An owner's main checkout holds the repository its worktree shares.
   const common = line !== undefined && /\b(?:rm|rd|rmdir|del|erase|remove-item|ri)\b/i.test(line) ? git('rev-parse', '--path-format=absolute', '--git-common-dir') : ''
   const options = {
     cwd, own, env: process.env,
     branch: () => git('branch', '--show-current'),
     checkedOut: () => [...git('log', '-g', '--format=%gs', 'HEAD').matchAll(/^checkout: moving from \S+ to (\S+)$/gm)].map(match => match[1]),
+    heldBranches,
     // codex names its shell tool Bash too, though on Windows it runs PowerShell; only Claude's hook passes --claude.
     bash: process.argv.includes('--claude') && input.tool_name === 'Bash',
     main: reviewer ? values('--main') : /[\\/]\.git$/.test(common) ? [nodePath.dirname(common)] : [],

@@ -189,8 +189,7 @@ async function gone($: EngineInterface, pid: string): Promise<boolean> {
   return (await seatIo($, ['alive', pid])).exitCode === 1
 }
 
-export async function deliverMail($: EngineInterface, ids: readonly string[]): Promise<void> {
-  const home = await seatHome($)
+export async function deliverMail($: EngineInterface, home: string, ids: readonly string[]): Promise<void> {
   const [current = ''] = ids
   const take = async (box: string, name: string, id: string, seatSession: string): Promise<void> => {
     const pid = await sessionPid($)
