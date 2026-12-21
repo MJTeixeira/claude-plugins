@@ -319,11 +319,11 @@ const main = async dir => {
     return names.some(name => name === seat.id || claimOf(name)?.id === seat.id) || exists(deliveryFile(home, seat.id))
   }
 
-  const WAIT_STALL = { quota: 'waiting for quota reset', slot: 'waiting for the Claude slot' }
+  const WAIT_STALL = { slot: 'waiting for the Claude slot' }
 
   const wait = async ({ until, why }) => {
     const from = Date.now()
-    const waiting = why === 'quota' || why === 'slot'
+    const waiting = why === 'slot'
     const status = waiting ? 'waiting' : 'running'
     const stalled = WAIT_STALL[why]
     const current = readJson(liveFile(home, seat.id))

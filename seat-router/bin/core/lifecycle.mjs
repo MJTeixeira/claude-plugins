@@ -16,7 +16,9 @@ export const HUNG_PREFIX = 'no output for '
  * seat.json, written once by accept.mjs. `candidates` is the seat line's list, of the ones that can run here; `first`
  * the index the Agent hook picked. `scopes` names each candidate's quota scopes, an account's by its config folder,
  * and `ranked` how each stood at the pick; `pinned` a line that runs its first candidate unless it is out (an explicit
- * model, or an account). `launch` is everything a launch reads from the environment, recorded so that a supervisor
+ * model, or an account). `fallback` is the index of the Claude candidate on the session's account that a line naming
+ * another CLI, family or model ends on, and the word it named: it runs only while every other candidate is held for
+ * quota. `launch` is everything a launch reads from the environment, recorded so that a supervisor
  * started by another session launches as the first one would. `agentId` is the subagent whose Agent call made the
  * seat, absent for the main conversation; `version` the seat-router version that accepted it.
  * @typedef {{ vendor: 'codex'|'agy'|'claude', model: string, effort: string, account?: string }} Candidate
@@ -26,7 +28,7 @@ export const HUNG_PREFIX = 'no output for '
  * @typedef {{ schema: 1, id: string, sessionId: string, createdAt: number, description: string,
  *             tier: 'reviewer'|'owner', brief: string, cwd: string, isolation: 'worktree'|'folder', baseSha?: string,
  *             candidates: Candidate[], first: number, scopes?: string[][], ranked?: State[], pinned?: boolean, busyAt?: number, trail: string[],
- *             firstRanks?: number[], floor: string, launch: Launch, agentId?: string, version?: string }} Seat
+ *             firstRanks?: number[], fallback?: { index: number, from: string }, floor: string, launch: Launch, agentId?: string, version?: string }} Seat
  */
 
 /**
@@ -60,7 +62,7 @@ export const HUNG_PREFIX = 'no output for '
  *          | { kind: 'launch', n: number, index: number, resume?: string, rerun?: boolean }
  *          | { kind: 'watch', n: number } | { kind: 'kill', n: number, why: Kill }
  *          | { kind: 'judge', n: number } | { kind: 'end', n: number, ending: Ending } | { kind: 'settle', n: number }
- *          | { kind: 'wait', until: number, why: 'accept'|'quota'|'slot'|'leftover' }} Step
+ *          | { kind: 'wait', until: number, why: 'accept'|'slot'|'leftover' }} Step
  */
 
 const TERMINAL = { done: 'done', stopped: 'stopped', deadline: 'deadline' }
@@ -188,7 +190,13 @@ export const step = (tree, now, budgets) => {
   if (seat.isolation === 'worktree' && tree.worktree !== 'ready') return { kind: 'worktree' }
   const states = availability(tree, now, budgets)
   if (last?.ending?.kind === 'died' && states[last.index]?.kind === 'free') return unlessHeld({ kind: 'launch', n: tree.next, index: last.index, rerun: true })
-  const eligible = index => states[index]?.kind === 'free'
+  // The Claude fallback opens once every candidate the line named that has not failed is held for quota.
+  const fallback = seat.fallback?.index
+  const named = states.filter((_, index) => index !== fallback)
+  const outOfQuota = state => state.kind === 'held' && state.why === 'quota'
+  const fallbackOpen = fallback !== undefined && named.some(outOfQuota) && named.every(state => state.kind === 'retired' || outOfQuota(state))
+  const open = index => index !== fallback || fallbackOpen
+  const eligible = index => states[index]?.kind === 'free' && open(index)
   const n = tree.next
   if (!last && eligible(seat.first)) return { kind: 'launch', n, index: seat.first }
   // The ledger was read before `now`, so a state whose until has passed by now no longer holds, as availability judges it.
@@ -199,16 +207,17 @@ export const step = (tree, now, budgets) => {
   const next = order.find(eligible)
   if (next !== undefined) return unlessHeld({ kind: 'launch', n, index: next })
   const held = /** @type {{ kind: 'held', why: 'quota'|'slot', until: number, known?: boolean, index: number }[]} */ (
-    states.flatMap((state, index) => state.kind === 'held' ? [{ ...state, index }] : []))
-  const deadline = seat.createdAt + DEADLINE_MS
-  const everyResetPastDeadline = held.length > 0 && held.every(state => state.why === 'quota' && state.known && state.until >= deadline)
-  if (everyResetPastDeadline) {
-    const resets = held.map(state => name(seat.candidates[state.index] ?? seat.candidates[0]) + ' until ' + utcTime(state.until)).join(', ')
-    return { kind: 'verdict', verdict: { kind: 'exhausted', detail: resets } }
+    states.flatMap((state, index) => state.kind === 'held' && open(index) ? [{ ...state, index }] : []))
+  // The Windows Claude slot is waited for; a quota reset never is.
+  const slots = held.filter(state => state.why === 'slot')
+  if (slots.length) {
+    const soonest = slots.reduce((a, b) => a.until <= b.until ? a : b)
+    return { kind: 'wait', until: Math.min(soonest.until, seat.createdAt + DEADLINE_MS), why: 'slot' }
   }
   if (held.length) {
-    const soonest = held.reduce((a, b) => a.until <= b.until ? a : b)
-    return { kind: 'wait', until: Math.min(soonest.until, deadline), why: soonest.why }
+    const resets = held.map(state => name(seat.candidates[state.index] ?? seat.candidates[0])
+      + (state.known ? ' until ' + utcTime(state.until) : ' (reset time unknown)')).join(', ')
+    return { kind: 'verdict', verdict: { kind: 'exhausted', detail: resets } }
   }
   return { kind: 'verdict', verdict: { kind: 'exhausted' } }
 }
@@ -220,13 +229,22 @@ const seatName = candidate => candidate.account === undefined ? candidate.vendor
 
 /** The fallback trail: what the hook passed over, then each attempt and why it ended, oldest first. */
 export const trailOf = tree => {
-  const entries = [...tree.seat.trail]
   const ran = tree.attempts.filter(attempt => attempt.ending?.kind !== 'not-started')
+  const fallback = tree.seat.fallback
+  // A named candidate got its quota back between the pick and the first launch: the pick's fell-back line is not true.
+  const pickFellBack = fallback !== undefined && tree.seat.first === fallback.index
+  const backBeforeLaunch = pickFellBack && ran[0] !== undefined && ran[0].index !== fallback.index
+  const pickLine = pickFellBack ? fallback.from + ' had no quota; fell back to ' + name(tree.seat.candidates[fallback.index] ?? tree.seat.candidates[0]) : undefined
+  const entries = tree.seat.trail.filter(entry => !backBeforeLaunch || entry !== pickLine)
   for (const [i, attempt] of ran.entries()) {
     const candidate = tree.seat.candidates[attempt.index]
     if (!candidate) continue
-    const label = name(candidate) + (attempt.resume !== undefined ? ' resumed' : attempt.rerun ? ' rerun' : '')
-    if (entries.length || i > 0) entries.push(label)
+    const fellBack = fallback?.index === attempt.index && !ran.slice(0, i).some(other => other.index === attempt.index)
+    const label = fellBack && fallback ? fallback.from + ' had no quota; fell back to ' + name(candidate)
+      : name(candidate) + (attempt.resume !== undefined ? ' resumed' : attempt.rerun ? ' rerun' : '')
+    // A seat the pick started on its fallback has that line in the pick's trail already.
+    const saidAtPick = fellBack && i === 0 && attempt.index === tree.seat.first
+    if (!saidAtPick && (entries.length || i > 0 || fellBack)) entries.push(label)
     const ending = attempt.ending
     if (ending && ending.kind !== 'done' && ending.kind !== 'stopped') {
       entries.push(name(candidate) + (ending.kind === 'quota' ? ' out (' : ' failed (') + ending.detail + ')')
@@ -262,8 +280,8 @@ const VERDICT_TEXT = {
   stopped: () => 'Stopped on request; it was not rerun. Its output so far:',
   deadline: (_, floor) => 'Gave up after ' + DEADLINE_MS / 3_600_000 + ' hours. The floor of its size is ' + floor + '. The last one\'s output:',
   exhausted: (detail, floor) => detail
-    ? 'No CLI could take this seat before its ' + DEADLINE_MS / 3_600_000 + '-hour deadline: every candidate left is out of quota until after it ('
-      + detail + '). The floor of its size is ' + floor + '. The last one\'s output:'
+    ? 'No CLI could take this seat: every candidate left is out of quota (' + detail
+      + '), and seat-router does not wait for a quota reset. The floor of its size is ' + floor + '. The last one\'s output:'
     : 'No CLI could take this seat: every candidate failed. The floor of its size is ' + floor + '. The last one\'s output:',
   crashed: detail => 'seat-router could not run this seat: ' + detail + '. Its output so far:',
 }
@@ -303,7 +321,7 @@ const repoRelative = (text, root) => root ? text.replace(intoWorktree(root), (_,
  * @param {Tree} tree
  * @param {Verdict} verdict
  * `worktree` is the seat's worktree path, absent when it has none.
- * @param {{ release?: string, kept: string[], keepFailed: string, waits: { quota?: number, slot?: number }, notes: string[], worktree?: string }} extra
+ * @param {{ release?: string, kept: string[], keepFailed: string, waits: { slot?: number }, notes: string[], worktree?: string }} extra
  */
 export const reportText = (tree, verdict, extra) => {
   const last = tree.attempts.at(-1)
@@ -312,7 +330,6 @@ export const reportText = (tree, verdict, extra) => {
     + (candidate ? seatName(candidate) + ' ' + candidate.model + ' ' + candidate.effort + ' ' : '') + tree.seat.tier + ') finished.']
   const trail = trailOf(tree)
   if (trail.length) lines.push('Fallback: ' + trail.join(' → '))
-  if (extra.waits.quota) lines.push('Waited ' + seconds(extra.waits.quota) + ' seconds for quota reset.')
   if (extra.waits.slot) lines.push('Waited ' + seconds(extra.waits.slot) + ' seconds for the one Claude seat on the session\'s account that this machine runs at a time.')
   lines.push(...new Set(tree.attempts.flatMap(attempt => attempt.ending?.note ?? [])))
   if (extra.release) lines.push(extra.release)

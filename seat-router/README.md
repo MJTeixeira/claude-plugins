@@ -50,15 +50,20 @@ a malformed seat line never runs as an ordinary subagent.
 
 The sized form leaves the model to the mod, which starts the size's best candidate by quota. To
 keep the seat on one CLI (`codex`, `agy`) or one model family (`claude`, `gpt`, `gemini`), name it
-in the first slot. The seat then never runs anywhere else. When all of that CLI or family is out of
-quota, the mod refuses the line, and a seat that is already running waits for a reset.
+in the first slot. The seat then runs nowhere else while that CLI or family has quota. When all of
+it that has not failed is out of quota, the seat runs the size's Claude model on the session's account instead, when the
+line starts or later, and its fallback trail says so (`gpt had no quota; fell back to claude opus`).
+This holds for a line that names `codex`, `agy`, `gpt` or `gemini`, and for the explicit form below
+when its model is not Claude. A job that excludes Claude, such as `image`, keeps the seat to what the
+line named: when all of that is out, the mod refuses the line, and a running seat ends at once.
 
 The explicit form runs the named model on that CLI at that effort. The effort also picks a size.
 `low` or `medium` is light, `high` is standard, and `xhigh` or `max` is heavy. The named model runs
 first even while its quota is busy. When it is out of quota or fails, the seat moves to the other
 models of the same family in that size, each at the line's effort. So
 `seat: agy claude-opus-5-5 high reviewer` can fall back to Claude on the session's account, never
-to codex. A model runs at the line's effort when its CLI lists that effort for it, else at the
+to codex, and `seat: codex gpt-5.6-terra high reviewer` moves to Claude only when every GPT model
+of that size that has not failed is out of quota. A model runs at the line's effort when its CLI lists that effort for it, else at the
 nearest lower one listed: `seat: agy gemini-4-carbon xhigh reviewer` runs Carbon at `high`, which is
 the highest effort agy lists for it.
 
@@ -129,6 +134,10 @@ for those. It orders the rest by these rules, the first rule first:
 4. The model family with the fewest seats running on this machine, from every session. Three sized
    seats called in one message land on three families when all three are free.
 5. The order of the size's list.
+
+A line that names a non-Claude CLI, family or model adds the size's Claude on the session's account
+after all of these. It is tried only when every named model has failed or is out of quota and at
+least one is out of quota, and never when the job excludes Claude.
 
 Two candidates in one state keep their order whatever their percentages, so a reading that moves a
 point does not reorder them. A running seat that fails over orders its candidates again by the same
@@ -533,23 +542,29 @@ supervisor keeps watching a CLI that still runs, or treats the attempt as one th
 
 A seat moves along its candidates by these rules:
 
-- A candidate that failed is not tried again, except as below. A candidate that is out of quota
-  waits until its reset. When every candidate left is out, the seat waits for the soonest reset.
+- A candidate that failed is not tried again, except as below. A candidate that is out of quota is
+  passed over until its reset. The seat never waits for a reset: when every candidate left is out of
+  quota, it ends at once and reports that no CLI could take it, with each reset time it knows. An
+  account line ends the same way and never moves to another account or CLI.
+- The Claude fallback of a line that names another CLI, family or model runs only when every
+  candidate the line named that has not failed is out of quota, and at least one is. When every
+  one of them failed for another reason, the seat reports that they failed.
 - A CLI that died without an exit code runs once more on the same model, for a reviewer, or for an
   owner whose worktree is as it started.
 - An owner whose worktree changed, or that ran without a worktree, never moves to another candidate
   and never reruns, whatever ended it, its quota included. Rerunning one that committed would repeat
   its work.
-- After 6 hours the seat starts no new attempts, and a quota wait ends and reports. A CLI still
+- After 6 hours the seat starts no new attempts, and a wait for the Windows Claude slot ends and
+  reports. A CLI still
   running continues until it finishes or the session stops it with TaskStop. No timer kills a
   running CLI. A seat shows as stalled on its card whenever it is not making progress: while it
-  waits for a quota reset or the Windows Claude slot, while an agy seat idles on a background task
+  waits for the Windows Claude slot, while an agy seat idles on a background task
   (see [agy](#agy)), or when the CLI has written nothing for 15 minutes while one of its commands
   has started and not ended (for example,
   `Stalled · no output for 84 min; command still running: npm test`). The stall clears when the seat
   resumes, writes again or ends. Each such state also sends the launching session a message naming
   the seat, the state and how long it has lasted, and telling it to stop the seat with TaskStop if
-  it does not want to wait: after 5 minutes for a quota/slot wait or an agy background-task idle,
+  it does not want to wait: after 5 minutes for a slot wait or an agy background-task idle,
   and at 15 minutes for a silent command. If the stall persists, it messages again after 30 minutes
   and then at doubling intervals (60 min, 120 min, ...), and also if the seat recovers and stalls
   again or the session restarts while the seat is still stalled. Nothing kills the CLI.
@@ -557,7 +572,7 @@ A seat moves along its candidates by these rules:
   (the size's Claude model) and the last candidate's output.
 
 The report starts with `Seat <id> ("<description>", <vendor> <model> <effort> <tier>) finished.`
-The lines after it give the fallback trail, any wait for quota or for the Windows Claude slot, and
+The lines after it give the fallback trail, any wait for the Windows Claude slot, and
 notes about the seat's folder. Then comes the seat's answer, or what ended the seat and its output
 so far.
 A path or `file://` link into the seat's own worktree is given repo-relative, since the worktree is

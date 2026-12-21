@@ -99,7 +99,10 @@ export async function decide($: EngineInterface, marker: Marker, set: Extract<Ca
     if (missing) trail.push(nameOf(candidate) + ' cannot run here (' + missing + ')')
     else chain.push(candidate)
   }
-  if (chain.length === 0) return 'seat-router refused this seat: none of its candidates can run on this machine (' + trail.join('; ') + '), so nothing runs for this call.'
+  const fallback = set.fallback === undefined ? -1 : chain.indexOf(set.fallback.candidate)
+  if (chain.length === (fallback === -1 ? 0 : 1)) {
+    return 'seat-router refused this seat: none of its candidates can run on this machine (' + trail.join('; ') + '), so nothing runs for this call.'
+  }
   const now = await $.clock.now()
   const scopes = await Promise.all(chain.map(candidate => scopesFor($, candidate, settings.accounts)))
   const ledger = await ledgerNow($, settings.busyAt)
@@ -110,7 +113,9 @@ export async function decide($: EngineInterface, marker: Marker, set: Extract<Ca
     state: standings[index]?.state ?? 'unknown', family: familyOf(candidate), firstRank: firstRank(candidate, set.firsts, FACTS),
   }))
   const order = rank(options, { tier: marker.tier, pinned, live })
-  const position = order[0]
+  // The Claude fallback runs only when every candidate the line named is out.
+  const named = order.filter(index => index !== fallback)
+  const position = named.length > 0 ? named[0] : order[0]
   const chosen = position === undefined ? undefined : options[position]
   if (position === undefined || chosen === undefined) {
     const resets = standings.flatMap(standing => standing.until === undefined ? [] : [standing.until])
@@ -133,7 +138,11 @@ export async function decide($: EngineInterface, marker: Marker, set: Extract<Ca
       trail.push(nameOf(candidate) + ' passed over (' + option.family + ' runs ' + runs + ', ' + chosen.family + ' runs ' + chosenRuns + ')')
     }
   }
-  return { chain, position, trail, scopes, ranked: standings.map(standing => standing.state), pinned, firstRanks: options.map(option => option.firstRank) }
+  if (position === fallback && set.fallback) trail.push(set.fallback.from + ' had no quota; fell back to ' + nameOf(chain[fallback] as Candidate))
+  return {
+    chain, position, trail, scopes, ranked: standings.map(standing => standing.state), pinned, firstRanks: options.map(option => option.firstRank),
+    ...(fallback === -1 || !set.fallback ? {} : { fallback: { index: fallback, from: set.fallback.from } }),
+  }
 }
 
 /** Why code work goes to owner seats now, or undefined while it stays on Claude: the session account's state, as routing reads it. */
