@@ -21,7 +21,7 @@
     {
       "name": "code4food-general",
       "description": "Skills that both live sessions and factory sessions use. Today one: review, which makes a working change good against the repository's own standards, its issue's acceptance criteria and its docs, and commits the fixes.",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "license": "MIT",
       "keywords": [
         "review",
