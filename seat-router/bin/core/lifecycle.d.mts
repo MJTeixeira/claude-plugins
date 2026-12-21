@@ -42,6 +42,10 @@ export type Seat = {
     busyAt?: number;
     trail: string[];
     firstRanks?: number[];
+    fallback?: {
+        index: number;
+        from: string;
+    };
     floor: string;
     launch: Launch;
     agentId?: string;
@@ -151,7 +155,7 @@ export type Step = {
 } | {
     kind: 'wait';
     until: number;
-    why: 'accept' | 'quota' | 'slot' | 'leftover';
+    why: 'accept' | 'slot' | 'leftover';
 };
 /**
  * Each candidate as the seat stands now: free, held until a time (its quota, out in the ledger or by this seat's own
@@ -185,7 +189,7 @@ export declare const KILL_DETAIL: {
  */
 export declare const step: (tree: Tree, now: number, budgets: number[]) => Step;
 /** The fallback trail: what the hook passed over, then each attempt and why it ended, oldest first. */
-export declare const trailOf: (tree: any) => any[];
+export declare const trailOf: (tree: any) => any;
 /**
  * @param {Tree} tree
  * @param {Verdict} verdict
@@ -226,14 +230,13 @@ export declare const withoutSystemNotices: (text: any) => {
  * @param {Tree} tree
  * @param {Verdict} verdict
  * `worktree` is the seat's worktree path, absent when it has none.
- * @param {{ release?: string, kept: string[], keepFailed: string, waits: { quota?: number, slot?: number }, notes: string[], worktree?: string }} extra
+ * @param {{ release?: string, kept: string[], keepFailed: string, waits: { slot?: number }, notes: string[], worktree?: string }} extra
  */
 export declare const reportText: (tree: Tree, verdict: Verdict, extra: {
     release?: string;
     kept: string[];
     keepFailed: string;
     waits: {
-        quota?: number;
         slot?: number;
     };
     notes: string[];

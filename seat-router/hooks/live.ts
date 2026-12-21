@@ -177,7 +177,7 @@ async function acceptRequest($: EngineInterface, input: AgentInput, marker: Mark
     cwd: await $.session.cwd(), isolation: input.isolation === 'worktree' ? 'worktree' : 'folder',
     candidates: initial.chain, first: initial.position, trail: initial.trail, scopes: initial.scopes, ranked: initial.ranked, pinned: initial.pinned,
     busyAt: currentSeatConfig().busyAt, minFreeDiskGiB: currentSeatConfig().minFreeDiskGiB ?? 10,
-    firstRanks: initial.firstRanks,
+    firstRanks: initial.firstRanks, ...(initial.fallback ? { fallback: initial.fallback } : {}),
     floor: formatCandidate(floorCandidate(sizeOfMarker(marker))), accounts: await accountDirs($),
     settings: { enabledPlugins: await $.settings.read({ key: 'enabledPlugins' }) },
   }
@@ -253,11 +253,8 @@ const stallNotices = new Map<string, StallNotice>()
 /** Something this session started that makes no progress, and the message that tells the session so. */
 type Stall = { id: string, key: string, since?: number, firstAfterMs: number, text: (minutes: number) => string }
 
-const stallText = (seat: Shown): string | undefined =>
-  seat.stalled ?? (seat.status === 'waiting' ? 'waiting for quota reset' : undefined)
-
 const seatStall = (seat: Shown): Stall | undefined => {
-  const stall = stallText(seat)
+  const stall = seat.stalled
   if (stall === undefined) return undefined
   const named = 'Seat ' + seat.id + ' ("' + seat.description + '") is stalled'
   return stall.startsWith(HUNG_PREFIX)

@@ -93,7 +93,7 @@ const seat = {
   ...(baseSha ? { baseSha } : {}), candidates: request.candidates, first: request.first, trail: request.trail,
   ...(request.scopes ? { scopes: request.scopes } : {}), ...(request.ranked ? { ranked: request.ranked } : {}), ...(request.pinned ? { pinned: true } : {}),
   ...(typeof request.busyAt === 'number' ? { busyAt: request.busyAt } : {}),
-  ...(request.firstRanks ? { firstRanks: request.firstRanks } : {}), floor: request.floor,
+  ...(request.firstRanks ? { firstRanks: request.firstRanks } : {}), ...(request.fallback ? { fallback: request.fallback } : {}), floor: request.floor,
   ...(typeof request.agentId === 'string' ? { agentId: request.agentId } : {}), version: readJson(join(bin, '..', '.claude-plugin', 'plugin.json'))?.version ?? 'unknown',
   launch: {
     env, clis, os: process.platform === 'win32' ? 'windows' : 'posix', home,
