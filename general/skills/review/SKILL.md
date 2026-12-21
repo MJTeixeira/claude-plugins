@@ -28,7 +28,7 @@ The acceptance criteria are the issue's Acceptance section, or every requirement
 
 ## 3. Review, in four parts
 
-**Standards.** The repository's documented standards are `CODING_STANDARDS.md` when it exists, plus the rules in `CLAUDE.md` and `AGENTS.md` at the root and in each directory the diff touches. Check the diff against them, then against the fixed baseline in [baseline.md](baseline.md): the smell baseline, the review rubric, and the five test shapes. Where the repository's rules and the baseline disagree, the repository wins. No standards file is required. Cite the rule (file and line) for each finding, and skip what tooling already enforces. A finding counts only when you can trace it through the code. "I would have done it differently" is not a finding.
+**Standards.** The repository's documented standards are `CODING_STANDARDS.md` when it exists, plus the rules in `CLAUDE.md` and `AGENTS.md` at the root and in each directory the diff touches. Check the diff against them, then against the fixed baseline in [baseline.md](baseline.md): the smell baseline, the review rubric, and the test rule. Where the repository's rules and the baseline disagree, the repository wins. No standards file is required. Cite the rule (file and line) for each finding, and skip what tooling already enforces. A finding counts only when you can trace it through the code. "I would have done it differently" is not a finding.
 
 **Spec.** For each acceptance criterion, decide whether it holds against the diff, and quote the criterion. Also report behavior the diff adds that the spec did not ask for.
 
@@ -38,7 +38,7 @@ The acceptance criteria are the issue's Acceptance section, or every requirement
 
 ## 4. Fix and commit
 
-Fix every finding you can. Hard violations of a documented rule, criteria the diff misses, stale docs and the five test shapes are always fixed. Baseline smells and rubric findings are judgement calls: fix the ones with a clear fix that keeps behavior, and list the rest as notes.
+Fix every finding you can. Hard violations of a documented rule, criteria the diff misses, stale docs and tests that fail the test rule's two edits are always fixed. Baseline smells and rubric findings are judgement calls: fix the ones with a clear fix that keeps behavior, and list the rest as notes.
 
 After the fixes, run the checks the repository documents (its `CLAUDE.md`, `README.md` or CI config). Revert a fix you cannot make green, and list it as a note. Commit each fix with a subject that names the finding. Never rebase, amend or squash.
 
