@@ -3,7 +3,7 @@ import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, need
 import type { Link } from './discord'
 import { briefsPrompted, resumeBriefs } from './briefs'
 import { chatsTool, humanPrompted, isCodexAvailable, pairTool, resumeLocal, sendTool } from './local'
-import { asSnowflake, capOf, capVerdict, isDmOn, setupOf, tailBots, THREAD_LOOP_CAP, tokenIn } from './room'
+import { asSnowflake, capOf, capVerdict, expandHome, isDmOn, setupOf, tailBots, THREAD_LOOP_CAP, tokenIn } from './room'
 import type { Conversation, Room, Setup, TokenSource } from './room'
 import { answered, guard, parentsOf, postScope, registerPost, roomEnded, startWatch } from './watch'
 import { conversationEnded, targetedIn, turnEnded, turnStarted } from './wake'
@@ -11,7 +11,7 @@ import {ask, asksEnded, asksPrompted, loadReachable, resumeAsks} from './ask'
 import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
-export const LOADED_VERSION = '0.12.9'
+export const LOADED_VERSION = '0.13.0'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',
@@ -36,7 +36,7 @@ const tokenOf = async ($: EngineInterface, source: TokenSource): Promise<{token?
   const paths: string[] = []
   if (source.file) {
     const home = await $.env.get('HOME') || await $.env.get('USERPROFILE')
-    const expanded = source.file.replace(/^~(?=[/\\]|$)/, home || '~')
+    const expanded = expandHome(source.file, home)
     const normalized = expanded.replaceAll('\\', '/')
     paths.push(source.file, expanded)
     if (home && normalized.startsWith(home.replaceAll('\\', '/') + '/')) {

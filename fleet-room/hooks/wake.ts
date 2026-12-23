@@ -37,7 +37,7 @@ export type Slot = { kind: 'free' } | { kind: 'held' }
 
 type Core = { slot: Slot, main: string | undefined, errorEnds: number, composing: boolean }
 const core: Core = { slot: {kind: 'free'}, main: undefined, errorEnds: 0, composing: false }
-const SETTLE_FAILED: Record<SourceName, string> = {
+export const SETTLE_FAILED: Record<SourceName, string> = {
   discord: 'fleet-room: could not save wake checkpoints; mentions may replay on a later poll.',
   asks: 'fleet-room: could not record delivered ask replies; they may wake this session again.',
   codex: 'fleet-room: could not archive Codex messages; they may wake this session again.',

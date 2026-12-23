@@ -1,17 +1,18 @@
 import type { EngineInterface, Timer, ToolCallInput } from 'claude-code'
 import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, messagesAfter, need, newest, roomOf, threadOf, typing, whoAmI } from './discord'
 import type { ChannelInfo, Link, Outcome } from './discord'
-import { asSnowflake, compose, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, THREAD_LOOP_CAP, wakeText } from './room'
+import { asSnowflake, compose, expandHome, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, THREAD_LOOP_CAP, wakeText } from './room'
 import type { Batch, Candidate, Checkpoint, Conversation, Me, Message, Pending, Place, Room, Snowflake } from './room'
 import { holdPresence } from './presence'
 import type { GatewayEvent, Presence } from './presence'
-import { isLive, processStamp, restore, slot, submitNext } from './wake'
+import { isLive, processStamp, restore, SETTLE_FAILED, slot, submitNext } from './wake'
 import {askRegistrations, askTool, coverageOf, removeRegistration} from './ask'
 import type {Coverage} from './ask'
 
 export const POLL_MS = 20_000
 // Discord shows a typing indicator for about ten seconds.
 export const TYPING_MS = 8_000
+export const WAKE_COMMAND_MS = 10_000
 const LEASE_MS = 3 * POLL_MS
 const SWEEP_MS = 7 * 24 * 60 * 60 * 1000
 const FORGET_MS = 30 * 24 * 60 * 60 * 1000
@@ -329,9 +330,9 @@ const runsOf = (messages: readonly Message[], coverage: (id: Snowflake) => Cover
 /**
  * What was posted in a conversation since this bot's last wake there, read from Discord as the wake goes out. It reaches back no
  * further than the idle time before the first waking message, since older messages belong to another conversation, and leaves
- * out what an ask received or holds.
+ * out what an ask received or holds. Undefined when Discord could not be read.
  */
-async function readBack($: EngineInterface, w: Watch, conv: Conv): Promise<Message[]> {
+async function readBack($: EngineInterface, w: Watch, conv: Conv): Promise<Message[] | undefined> {
   const floor = timeSnowflake(mintedAt(conv.pending[0]!.message.id) - w.room.idleMs)
   const after = conv.read && isNewer(conv.read, floor) ? conv.read : floor
   const result = await messagesAfter($, w.link, conv.conversation.id, after)
@@ -340,7 +341,7 @@ async function readBack($: EngineInterface, w: Watch, conv: Conv): Promise<Messa
     return result.value.messages.filter(message => coverage(message.id) === 'listener')
   }
   $.ui.log('fleet-room: could not read back thread ' + conv.conversation.id + ' (' + result.why + '); the wake shows only its new messages.', {to: 'debug'})
-  return []
+  return undefined
 }
 async function sinceOf($: EngineInterface, key: string): Promise<Snowflake> {
   const stored = await $.store.get(key)
@@ -490,14 +491,48 @@ export async function roomCompose($: EngineInterface): Promise<{ wake: Batch, te
   if (!w || w.phase.kind !== 'watching' || w.leaseTicks < 2) return undefined
   if (![...w.convs.values()].some(conv => conv.pending.length > 0) || !await canReply($, w.room)) return undefined
   const candidates: Candidate[] = []
+  let isWhole = true
   for (const conv of w.convs.values()) {
     const candidate = await screen($, w, conv)
     await persist($, w, conv)
-    candidates.push({...candidate, unread: candidate.pending.length ? await readBack($, w, conv) : []})
+    const unread = candidate.pending.length ? await readBack($, w, conv) : []
+    if (!unread) isWhole = false
+    candidates.push({...candidate, unread: unread ?? []})
   }
   const batch = compose(candidates, 'w-' + crypto.randomUUID())
-  if (batch) isPostLost = false
-  return batch && {wake: batch, text: wakeText(w.room, w.phase.me, batch).replaceAll(w.link.token, '[redacted]')}
+  if (!batch) return undefined
+  const text = wakeText(w.room, w.phase.me, batch).replaceAll(w.link.token, '[redacted]')
+  if (batch.mode === 'act' && isWhole && w.room.wakeCommand && await isTaken($, w.room.wakeCommand, batch.marker, text)) {
+    try { await settleTaken($, w, batch) } catch { $.ui.log(SETTLE_FAILED.discord) }
+    return undefined
+  }
+  isPostLost = false
+  return {wake: batch, text}
+}
+/** Runs the wake command with a wake's text on stdin. Exit 0 takes the wake; any other end leaves it to the session. */
+async function isTaken($: EngineInterface, command: string, marker: string, text: string): Promise<boolean> {
+  try {
+    const path = expandHome(command, await $.env.get('HOME') || await $.env.get('USERPROFILE'))
+    const {exitCode} = await $.process.run([path], {stdin: text, timeoutMs: WAKE_COMMAND_MS})
+    $.ui.log('fleet-room: the wake command ' + (exitCode === 0 ? 'took ' : 'left (exit ' + exitCode + ') ') + marker + '.', {to: 'debug'})
+    return exitCode === 0
+  } catch {
+    $.ui.log('fleet-room: the wake command could not start or ran out of time; the wake goes to the session.')
+    return false
+  }
+}
+/**
+ * Settles a batch the wake command took. A /clear while it ran may have started a new watch that read the same messages or is
+ * reading them now, so its conversations move past them too.
+ */
+async function settleTaken($: EngineInterface, w: Watch, batch: Batch): Promise<void> {
+  await settle($, w, batch)
+  if (!watch || watch === w) return
+  for (const {conversation, answered} of batch.items) {
+    const conv = watch.convs.get(conversation.id)
+    if (conv && isNewer(answered.cursor, conv.head.cursor)) conv.head = answered
+  }
+  await settle($, watch, batch)
 }
 async function settle($: EngineInterface, w: Watch, batch: Batch, only?: Snowflake): Promise<void> {
   for (const item of batch.items) {

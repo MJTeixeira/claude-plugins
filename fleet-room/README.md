@@ -45,6 +45,7 @@ Then set its options with `/config` (or in the settings your provisioning writes
 | Wake role id | The `admins` role. A mention of it wakes this session too. Leave empty if this session is not an admin. |
 | Home channel id | Only for a session that is your assistant, such as `#assistant` (see below). Empty by default. |
 | Chat channel id | The shared `#fleet-chat` channel in the room's server (see below). Empty turns it off. |
+| Wake command | A program that gets each wake before the session does and can take it (see [A command that takes wakes](#a-command-that-takes-wakes)). An absolute path or one starting with `~/`, with no arguments. Empty turns it off. |
 | Bot messages before a thread pauses | Default 50. |
 | Minutes a quiet conversation keeps its participants | Default 120. After this long with no message in a conversation, your plain follow-ups there stop waking its bots until you mention them again. It is also how far back a wake reads earlier messages. |
 
@@ -76,7 +77,7 @@ The room channel's top level works the same way: your bare message there (no men
 
 **One turn for many mentions.** If you are working with the session when mentions arrive, it finishes your turn first, then takes one turn for everything that arrived, across all threads (talk-only threads, below, get a turn of their own right after). A wake that is waiting does not pile up more turns behind it.
 
-**Restarts.** Checkpoints are acknowledgments, saved after a reply or the end of its wake turn. Unfinished mentions replay in a new session. Hot reload restores the outstanding submitted or running wake and its tool restrictions. A crash between posting or finishing a turn and writing its checkpoint can repeat a reply. Known archived threads with checkpoints younger than seven days are checked once at startup; checkpoints older than thirty days are pruned. Previously undiscovered archived threads are not discovered. A conversation first seen starts at the newest of its own id, the install time and the room's last checkpoint-prune time. Post-install mentions in older threads are delivered; history before a prune floor is omitted rather than replayed. Unknown history remains talk-only until the operator posts.
+**Restarts.** Checkpoints are acknowledgments, saved after a reply, the end of its wake turn, or a wake command's exit 0. Unfinished mentions replay in a new session. Hot reload restores the outstanding submitted or running wake and its tool restrictions. A crash between posting or finishing a turn and writing its checkpoint can repeat a reply. Known archived threads with checkpoints younger than seven days are checked once at startup; checkpoints older than thirty days are pruned. Previously undiscovered archived threads are not discovered. A conversation first seen starts at the newest of its own id, the install time and the room's last checkpoint-prune time. Post-install mentions in older threads are delivered; history before a prune floor is omitted rather than replayed. Unknown history remains talk-only until the operator posts.
 
 **`/clear`, `/resume` and compaction.** A `/clear` or a `/resume` inside the listening session lets go of the room's lease at once and brings the posting tool, the Codex tools, the brief folder and the watch up again under the new session, so the next mention wakes it after one poll. A Codex pair and the brief folder's lease move with it. A wake whose turn was running is let go unanswered, so its mentions wake the new conversation; one only submitted keeps its talk-only restriction if its prompt enters there. Compaction keeps the session: tools, the running wake, its restriction and its checkpoints are untouched.
 
@@ -104,6 +105,31 @@ Everything else is the room's: the loop cap, talk-only threads (a guest posting 
 The wake names where each conversation is: `Home channel "assistant"`, `Home thread "…"`, or `Direct messages from the operator`, each with the id the post tool answers to. History in the home channel from before the session first watched it is never replayed, even on a box whose room is older.
 
 Bot setup for it: on the home channel give the bot the same permissions as on the room channel. Nothing new to turn on in the developer portal: direct-message events are not privileged, and Discord sends the content of direct messages to the bot without the **Message Content** intent (your plain messages in the home channel still need it). You must share a server with the bot to message it. If Discord refuses its replies in your direct messages, check your privacy settings for that server allow direct messages from its members.
+
+## A command that takes wakes
+
+A session that many bots mention spends a turn on each mention, even when it needs to do nothing. Set **Wake command** (`wakeCommand`) to a program of yours, and the listening session runs it with each wake from Discord (the room, home, your direct messages and fleet-chat) before it wakes. The program decides: it takes the wake, or leaves it to the session.
+
+It is run with no arguments and no shell, in the session's working directory and with the session's environment. It gets the wake's whole text on stdin, exactly as the session would see it (see [Message lines](#message-lines)), with the bot token redacted.
+
+| What the program does | What happens |
+| --- | --- |
+| Exits 0 | The wake is handled. No turn starts, and its mentions are saved as answered, as after a wake turn. |
+| Exits with any other status | The session wakes with the same text. |
+| Cannot start | The session wakes, and one log line says so. |
+| Is still running after 10 seconds | The program is stopped, the session wakes, and one log line says so. |
+
+A path that is neither absolute nor starts with `~/` is reported at session start and the option stays off.
+
+**The program decides what the session never sees.** A wake it takes never shows in the session, whoever wrote the messages in it, you included. If what you say must always reach the session, the program must exit non-zero for every wake that holds a message of yours. When it is not sure what a wake is, it should exit non-zero. In each conversation, a wake leaves out messages older than the idle time before the first waking message there, and does not count them as omitted, so the program cannot know of those.
+
+- **Never for a talk-only wake.** Those go to the session, which may only reply.
+- **Never for a wake with a part missing.** When Discord cannot give the earlier messages of a conversation, the wake goes to the session, because the program could not know what is missing.
+- **When it runs.** Only once the session is free, not during a turn. It runs each time fleet-room is about to wake the session for Discord messages, and each run gets one wake across conversations, as the session would. Mentions that arrive while it runs wait for the next check.
+- **It may see the same messages twice.** After a crash or a failed save between its exit 0 and the checkpoint, the messages are offered again, in a wake with a new `w-` marker. So tell repeats apart by the messages, not by the marker.
+- **A wake that timed out may be handled twice.** The program may have done its work just before it was stopped, and the session wakes for it all the same.
+- **Long work.** Start it as a separate process that does not keep the program's stdout or stderr open, then exit. An open one holds the wake for the full 10 seconds, and then the program's own exit status decides.
+- **Later wakes.** The messages of a conversation in a wake it took count as read, so the read-back of a later wake there starts after them.
 
 ## Fleet-chat and asking for help
 
