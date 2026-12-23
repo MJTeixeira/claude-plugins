@@ -15,6 +15,8 @@ export type Room = {
   /** The home channel: the operator's messages there, and in the operator's direct messages, wake without a mention. */
   home: Snowflake | undefined
   chat?: Snowflake
+  /** The program a room wake's text goes to before the session is woken, as configured: absolute or starting with `~/`. */
+  wakeCommand?: string
   sessionCap: number
   idleMs: number
 }
@@ -27,6 +29,10 @@ export const THREAD_LOOP_CAP = 50
 /** The loop cap per-session pauses count against: ask reply wakes, briefs, and Codex messages since a human prompt. */
 export const capOf = (options: Record<string, unknown>): number => typeof options.loopCap === 'number' && Number.isInteger(options.loopCap)
   && options.loopCap >= 1 && options.loopCap <= 1000 ? options.loopCap : 50
+/** A leading `~` as the home folder; without a known home the path stays as written. */
+export const expandHome = (path: string, home: string | undefined): string => path.replace(/^~(?=[/\\]|$)/, home || '~')
+/** An absolute POSIX or Windows path, or one under `~/`. */
+const PROGRAM_PATH = /^(?:~?[/\\]|[A-Za-z]:[/\\])/
 const textOf = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
 export const setupOf = (options: Record<string, unknown>): Setup => {
   const channel = asSnowflake(textOf(options.channel))
@@ -55,12 +61,14 @@ export const setupOf = (options: Record<string, unknown>): Setup => {
   if (home === channel) { problems.push('The home channel is the room channel; it stays the room.'); home = undefined }
   let chat = idOf(textOf(options.chatChannel), 'Chat channel')
   if (chat === channel || (chat !== undefined && chat === home)) { problems.push('The chat channel must differ from the room and home channels.'); chat = undefined }
+  let wakeCommand = textOf(options.wakeCommand) || undefined
+  if (wakeCommand && !PROGRAM_PATH.test(wakeCommand)) { problems.push('The wake command must be an absolute path or start with ~/; it stays off.'); wakeCommand = undefined }
   const sessionCap = capOf(options)
   const idle = typeof options.conversationIdleMinutes === 'number' && Number.isInteger(options.conversationIdleMinutes)
     && options.conversationIdleMinutes >= 1 && options.conversationIdleMinutes <= 10_080 ? options.conversationIdleMinutes : 120
   return { kind: 'ready', token: { file, inline }, problems, room: {
     channel, operator: idOf(textOf(options.operator), 'Operator'), fleet, postsOnly, guests,
-    wakeRole: idOf(textOf(options.wakeRole), 'Wake role'), home, chat, sessionCap, idleMs: idle * 60 * 1000,
+    wakeRole: idOf(textOf(options.wakeRole), 'Wake role'), home, chat, wakeCommand, sessionCap, idleMs: idle * 60 * 1000,
   } }
 }
 
