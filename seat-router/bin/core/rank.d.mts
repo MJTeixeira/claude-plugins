@@ -2,19 +2,14 @@
 export type State = import('./ledger.mjs').State;
 export type Option = {
     state: State;
-    family: string;
+    bucket: string;
+    room?: number;
     firstRank?: number;
 };
 /**
- * @typedef {import('./ledger.mjs').State} State
- * @typedef {{ state: State, family: string, firstRank?: number }} Option
- *   One candidate as it stands now, in the seat line's list order.
- */
-/**
  * Pure. The candidates to try, best first, as indexes into `options`; one that is out is left out. A pinned line
  * (an explicit model, or an account) runs its first candidate. Then by state, then the job's `first` rules, then the
- * family with the fewest seats running on this machine, then list order. Percentages within a state never reorder,
- * so a reading that moves a point does not flap the order.
+ * quota bucket with the fewest seats running on this machine, then the most room in bands of 10 points, then list order.
  * @param {readonly Option[]} options
  * @param {{ tier: 'reviewer'|'owner', pinned?: boolean, live: Readonly<Record<string, number>> }} context
  * @returns {number[]}

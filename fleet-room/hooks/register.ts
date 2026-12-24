@@ -1,17 +1,18 @@
-import type { EngineInterface, Register, SessionAppendInput, ToolCallInput } from 'claude-code'
+import type { EngineInterface, Register, SessionAppendInput, Timer, ToolCallInput } from 'claude-code'
 import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, need, newest, openLink, roomOf, send, startThread, threadOf, whoAmI } from './discord'
 import type { Link } from './discord'
 import { briefsPrompted, resumeBriefs } from './briefs'
 import { chatsTool, humanPrompted, isCodexAvailable, pairTool, resumeLocal, sendTool } from './local'
 import { asSnowflake, capOf, capVerdict, expandHome, isDmOn, setupOf, tailBots, THREAD_LOOP_CAP, tokenIn } from './room'
 import type { Conversation, Room, Setup, TokenSource } from './room'
-import { answered, guard, parentsOf, postScope, registerPost, roomEnded, startWatch } from './watch'
+import { answered, guard, parentsOf, postScope, registerPost, restorePost, roomEnded, startWatch } from './watch'
 import { conversationEnded, targetedIn, turnEnded, turnStarted } from './wake'
 import {ask, asksEnded, asksPrompted, loadReachable, resumeAsks} from './ask'
 import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
-export const LOADED_VERSION = '0.13.0'
+const ASK_TOOL = 'mcp__fleet-room__ask'
+export const LOADED_VERSION = '0.13.1'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',
@@ -21,6 +22,7 @@ const CODEX_TOOLS = [
   {name: 'codex_send', description: 'Send a message to the paired Codex app chat: a question, a request, an answer, or a note that something is done.',
     inputSchema: {type: 'object', properties: {text: {type: 'string', minLength: 1, maxLength: 8_000, description: 'What to say to Codex.'}}, required: ['text'], additionalProperties: false}},
 ] as const
+const KEEP_MS = 5_000
 const HUMAN_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
 const SCRUB_NOTICE = '[fleet-room removed an unreadable transcript row to protect credentials]'
 
@@ -32,6 +34,33 @@ let configured: Configured | undefined
  */
 let clearedFrom: string | undefined
 let rebinding: Promise<void> | undefined
+/** The room whose post and ask tools this session registered, and whether it registered the Codex tools. */
+let keptRoom: Room | undefined
+let isCodexKept = false
+let keeper: Timer | undefined
+let keeping: Promise<void> | undefined
+async function registerCodex($: EngineInterface): Promise<void> {
+  for (const tool of CODEX_TOOLS) await $.tool.register({...tool, isDeferred: true})
+}
+/**
+ * No event tells a mod the engine dropped its tools, so a group no longer fully listed registers again. Only a missing
+ * one does, since another mod's registration may be what dropped it.
+ */
+async function keepTools($: EngineInterface): Promise<void> {
+  const listed = new Set((await $.tool.list()).map(tool => tool.name))
+  const missing = [TOOL, ASK_TOOL].filter(tool => !listed.has(tool))
+  if (keptRoom && missing.length) await restorePost($, keptRoom, missing)
+  if (isCodexKept && CODEX_TOOLS.some(tool => !listed.has('mcp__fleet-room__' + tool.name))) await registerCodex($)
+}
+/** One check runs at a time, so a list or register that never answers holds back only later checks. */
+function keepTick($: EngineInterface): void {
+  keeping ??= keepTools($).catch(() => { $.ui.log('fleet-room: could not check its tools; the next check retries.', {to: 'debug'}) })
+    .finally(() => { keeping = undefined })
+}
+function keep($: EngineInterface): void {
+  keeper?.cancel()
+  keeper = $.clock.every(KEEP_MS, () => keepTick($))
+}
 const tokenOf = async ($: EngineInterface, source: TokenSource): Promise<{token?: string, paths: string[]}> => {
   const paths: string[] = []
   if (source.file) {
@@ -158,11 +187,15 @@ async function startRoom($: EngineInterface, setup: Setup, ended?: string): Prom
   }
   try { await resumeAsks($, setup.room, configured.link) } catch { $.ui.log('fleet-room: could not resume open asks; their replies go to the listener.') }
   await registerPost($, setup.room)
+  keptRoom = setup.room
+  keep($)
   if (await $.env.get('FLEET_ROOM') === '1') await startWatch($, setup.room, configured.link, ended)
 }
 async function startLocal($: EngineInterface, cap: number, ended?: string): Promise<void> {
   if (!await isCodexAvailable($)) return
-  for (const tool of CODEX_TOOLS) await $.tool.register({...tool, isDeferred: true})
+  await registerCodex($)
+  isCodexKept = true
+  keep($)
   try { await resumeLocal($, cap, ended) } catch { $.ui.log('fleet-room: local Codex mode did not start.') }
 }
 /** The brief folder runs only where the `briefs` option is on, so a session never set up for it ignores the folder. */
@@ -238,7 +271,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', {tool: TOOL}, async ($, e) => configured ? post($, configured, e) : {deny: 'fleet-room is not configured.'})
     .catch(() => ({deny: 'fleet-room failed while posting; text may already be posted. Tell the operator before repeating it.'}))
-  on('tool.call', {tool: 'mcp__fleet-room__ask'}, async ($, e) => configured ? ask($, configured.room, configured.link, e) : {deny: 'fleet-room is not configured.'})
+  on('tool.call', {tool: ASK_TOOL}, async ($, e) => configured ? ask($, configured.room, configured.link, e) : {deny: 'fleet-room is not configured.'})
     .catch(() => ({deny: 'fleet-room ask failed; check the thread before repeating.'}))
 
   on('session.start', async ($, e, next) => {

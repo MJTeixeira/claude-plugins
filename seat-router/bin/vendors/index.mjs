@@ -77,6 +77,19 @@ export const EXPLICIT_VENDORS = Object.values(ADAPTERS).filter(adapter => adapte
 
 export const familyOf = candidate => ADAPTERS[candidate.vendor].familyOf(candidate)
 
+/**
+ * The quota bucket a live entry's seat draws on: the one it names, or for an entry with none, its CLI's bucket where
+ * that needs no account. A Claude entry with none counts nowhere, since its account is not known, nor does one of a CLI
+ * this version does not know.
+ * @param {unknown} entry @returns {string | undefined}
+ */
+export const liveBucket = entry => {
+  const { bucket, vendor, model } = /** @type {{ bucket?: unknown, vendor?: unknown, model?: unknown }} */ (entry ?? {})
+  if (typeof bucket === 'string') return bucket
+  if (vendor !== 'codex' && vendor !== 'agy') return undefined
+  return ADAPTERS[vendor].scopesOf({ vendor, model: String(model ?? ''), effort: '' })[0]
+}
+
 /** @type {import('../core/policy.mjs').Facts} */
 export const FACTS = {
   familyOf,

@@ -49,12 +49,12 @@ export const HUNG_PREFIX = 'no output for '
  *             state: 'starting'|'answered'|'silent'|'left'|'gone'|'not-started'|'unknown'|'exited'|'ended', kill?: Kill,
  *             ending?: Ending, leftover?: 'running'|'held'|'quiet', ownerUnchanged?: boolean }} Attempt
  * @typedef {{ kind: 'done'|'owner-changed'|'stopped'|'deadline'|'exhausted'|'crashed', detail?: string }} Verdict
- * `quota` is how each candidate stands in the merged ledger now, `families` each one's model family, and `running` the
- * seats running on this machine by family, this one left out: what failover ranks by.
- * @typedef {{ state: State, until?: number }} Standing
+ * `quota` is how each candidate stands in the merged ledger now, with its room (roomOf in ledger.mjs), `buckets` each
+ * one's quota bucket, and `running` the seats running on this machine by bucket, this one left out: what failover ranks by.
+ * @typedef {{ state: State, until?: number, room?: number }} Standing
  * @typedef {{ seat: Seat, generation: number, accepted: boolean, refused: boolean, worktree: 'none'|'absent'|'ready',
  *             attempts: Attempt[], next: number, stopRequested: boolean, slotTaken: boolean[], effectFailed?: string,
- *             quota?: Standing[], families?: string[], running?: Record<string, number>,
+ *             quota?: Standing[], buckets?: string[], running?: Record<string, number>,
  *             verdict?: Verdict, released: boolean, releasePending: boolean, reported: boolean, outcome: boolean, mailed: boolean,
  *             live: boolean }} Tree
  * @typedef {{ kind: 'exit' } | { kind: 'outcome' } | { kind: 'mail' } | { kind: 'unlive' } | { kind: 'abandon' } | { kind: 'release', held: boolean } | { kind: 'report' }
@@ -202,7 +202,7 @@ export const step = (tree, now, budgets) => {
   // The ledger was read before `now`, so a state whose until has passed by now no longer holds, as availability judges it.
   const stateNow = view => view?.until !== undefined && view.until <= now ? 'unknown' : view?.state ?? 'unknown'
   const order = rank(seat.candidates.map((_, index) => ({
-    state: stateNow(tree.quota?.[index]), family: tree.families?.[index] ?? '', firstRank: seat.firstRanks?.[index] ?? 0,
+    state: stateNow(tree.quota?.[index]), bucket: tree.buckets?.[index] ?? '', room: tree.quota?.[index]?.room ?? 0, firstRank: seat.firstRanks?.[index] ?? 0,
   })), { tier: seat.tier, pinned: seat.pinned === true, live: tree.running ?? {} })
   const next = order.find(eligible)
   if (next !== undefined) return unlessHeld({ kind: 'launch', n, index: next })

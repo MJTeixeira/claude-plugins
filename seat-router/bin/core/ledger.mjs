@@ -34,7 +34,7 @@ export const REDISCOVER_MS = 24 * 60 * 60 * 1000
  * @typedef {{ schema: 1, writer: string, at: number, readings: Reading[], exhaustions: Exhaustion[], failures?: Failure[],
  *             reads?: Record<string, number> }} WriterFile
  *   `reads` is the refresher's: when it last read each vendor account, by the key its want names.
- * @typedef {{ id: string, usedPct: number, state: State, minutes?: number }} WindowView
+ * @typedef {{ id: string, usedPct: number, state: State, minutes?: number, resetsAt?: number }} WindowView
  * @typedef {{ state: State, why: string, rule?: 'exhaustion'|'out'|'busyAt'|'pace'|'stale'|'reset'|'none', until?: number,
  *             at?: number, source?: string, windows: WindowView[] }} ScopeView
  *   `rule` names what made the state; `until` when an out or busy state ends, where a reset says so.
@@ -110,7 +110,8 @@ const viewOf = (kept, exhaustion, now, busyAt) => {
     const found = windowState(window, reading?.at ?? 0, now, busyAt)
     return found ? [{ window, ...found }] : []
   })
-  const shown = windows.map(({ window, state }) => ({ id: window.id, usedPct: window.usedPct, state, ...(window.minutes === undefined ? {} : { minutes: window.minutes }) }))
+  const shown = windows.map(({ window, state }) => ({ id: window.id, usedPct: window.usedPct, state, ...(window.minutes === undefined ? {} : { minutes: window.minutes }),
+    ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }) }))
   const source = kept === undefined ? {} : { at: reading?.at, source: kept.source }
   if (exhaustion) {
     const reason = exhaustion.detail || 'out of quota'
@@ -179,6 +180,19 @@ export const stateOf = (ledger, scopes) => {
   const first = holding[0]
   return { state, why: first?.view.why ?? '', ...(first?.view.rule ? { rule: first.view.rule } : {}), ...(until === undefined ? {} : { until }),
     ...(first ? { scope: first.scope } : {}) }
+}
+
+/**
+ * Pure. The quota a candidate would leave unused at its long windows' resets: over the windows of RULES.paceMinutes or
+ * more with a reset time, of the scopes it draws on, the unused percent minus the percent of the window still to run,
+ * the worst of them. Positive is quota that would go to waste. 0 when it has no such window or its state is unknown.
+ * @param {Ledger} ledger @param {readonly string[]} scopes @param {number} now @returns {number}
+ */
+export const roomOf = (ledger, scopes, now) => {
+  if (stateOf(ledger, scopes).state === 'unknown') return 0
+  const rooms = scopes.flatMap(scope => (ledger.get(scope)?.windows ?? []).flatMap(window =>
+    window.minutes !== undefined && window.minutes >= RULES.paceMinutes && window.resetsAt !== undefined ? [elapsedPct(window, now) - window.usedPct] : []))
+  return rooms.length === 0 ? 0 : Math.min(...rooms)
 }
 
 /**

@@ -164,11 +164,18 @@ export const seed = (conversationId: Snowflake, since: Snowflake, newestFirst: r
 }
 
 export type Mode = 'act' | 'talk'
+/**
+ * Why a conversation's wake leaves out messages it does not count: the operator wrote some before the idle time, may have
+ * (the read-back stopped first), or Discord did not give the read-back.
+ */
+export type LeftOut = 'operator' | 'maybe' | 'unread'
 /** `unread` is the read-back: what was posted in the conversation since this bot's last wake there, oldest first. */
-export type Candidate = { conversation: Conversation, head: Checkpoint, pending: readonly Pending[], unread: readonly Message[] }
+export type Candidate = { conversation: Conversation, head: Checkpoint, pending: readonly Pending[], unread: readonly Message[], leftOut?: LeftOut,
+  /** The read-back stopped before the idle time, so more than `unread` was posted. */
+  isShort?: boolean }
 /** One conversation of a wake: `wakes` the pending messages it answers, `direct` those that mention the bot or its role, `peers` the other bots seen there. */
 export type BatchItem = { conversation: Conversation, shown: readonly Message[], omitted: number, wakes: ReadonlySet<Snowflake>,
-  direct: ReadonlySet<Snowflake>, answered: Checkpoint, peers: readonly Peer[], isRoleCalled: boolean }
+  direct: ReadonlySet<Snowflake>, answered: Checkpoint, peers: readonly Peer[], isRoleCalled: boolean, leftOut?: LeftOut, isShort?: boolean }
 export type Batch = { marker: string, mode: Mode, items: readonly BatchItem[] }
 export const MAX_PER_THREAD = 25
 export const MAX_MESSAGE_CHARS = 1_500
@@ -211,7 +218,7 @@ export const compose = (candidates: readonly Candidate[], marker: string): Batch
     const shownIds = new Set(shown.map(message => message.id))
     const omitted = candidate.unread.filter(message => !message.isSystem && !shownIds.has(message.id)).length
     items.push({ conversation: candidate.conversation, shown, omitted, wakes, direct, answered,
-      peers: candidate.head.peers ?? [], isRoleCalled: candidate.head.roleAt !== undefined })
+      peers: candidate.head.peers ?? [], isRoleCalled: candidate.head.roleAt !== undefined, leftOut: candidate.leftOut, isShort: candidate.isShort })
     budget = left
   }
   return { marker, mode, items }
@@ -245,6 +252,11 @@ export const bodyOf = (content: string): string => {
 const headingOf = (conversation: Conversation): string => conversation.place === 'dm' ? 'Direct messages from the operator'
   : (conversation.place === 'chat' ? (conversation.isThread ? 'Chat thread "' : 'Chat channel "')
     : conversation.place === 'home' ? (conversation.isThread ? 'Home thread "' : 'Home channel "') : 'Thread "') + label(conversation.name, 100) + '"'
+const LEFT_OUT: Record<LeftOut, string> = {
+  operator: '  [Messages of the operator\'s from before the idle time are not shown; read the thread for them.]',
+  maybe: '  [Messages of the operator\'s from before the idle time may not be shown; read the thread for them.]',
+  unread: '  [Discord did not give the earlier messages, so they are not shown; read the thread for them.]',
+}
 export const wakeText = (room: Room, me: Me, batch: Batch): string => {
   const rule = batch.mode === 'talk'
     ? 'TALK ONLY: a guest or unknown history leads these threads. Only mcp__fleet-room__post may run, only here. The operator must post in each thread to allow other tools; phone input does not unlock them.'
@@ -264,7 +276,8 @@ export const wakeText = (room: Room, me: Me, batch: Batch): string => {
         + (item.direct.has(message.id) ? '▶ ' : item.wakes.has(message.id) ? '▷ ' : '') + bodyOf(message.content)
         + (message.attachments ? ' [' + message.attachments + ' attachments]' : ''))
     }
-    if (item.omitted > 0) lines.push('  [' + item.omitted + ' messages omitted; more mentions remain queued when outside this batch.]')
+    if (item.omitted > 0) lines.push('  [' + (item.isShort ? 'at least ' : '') + item.omitted + ' messages omitted; more mentions remain queued when outside this batch.]')
+    if (item.leftOut) lines.push(LEFT_OUT[item.leftOut])
   }
   return lines.join('\n')
 }

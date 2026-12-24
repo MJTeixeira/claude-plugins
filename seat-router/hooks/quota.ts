@@ -2,18 +2,17 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { SeatQuotaDisplay, SeatVendor } from '../types/index'
 import { ADAPTERS } from '../bin/vendors/index.mjs'
-import { LEDGER_SCHEMA, RULES, composedRecently, due, merge, stateOf } from '../bin/core/ledger.mjs'
+import { LEDGER_SCHEMA, RULES, composedRecently, due, merge, roomOf, stateOf } from '../bin/core/ledger.mjs'
 import type { Ledger } from '../bin/core/ledger.mjs'
 import { rank } from '../bin/core/rank.mjs'
 import { firstRank, matchWord, onlyText } from '../bin/core/policy.mjs'
 import { clockTime } from './art'
-import { familyOf } from './chain'
 import type { Candidate } from './chain'
 import { homeDir, join, seatHome, slashed } from './layout'
 import type { CandidateSet, Initial } from './candidates'
 import type { Delegate, ExternalVendor, Match } from './seat-config'
 import type { Marker } from './seat-line'
-import { FACTS, durationName } from '../bin/vendors/index.mjs'
+import { FACTS, durationName, liveBucket } from '../bin/vendors/index.mjs'
 
 type Want = { key: string, vendor: SeatVendor, scopes: string[], optional: string[], dir?: string, accountKey?: string }
 
@@ -64,14 +63,12 @@ async function scopesFor($: EngineInterface, candidate: Candidate, accounts: Rec
   return ADAPTERS.claude.scopesOf(candidate, await accountKeyOf($, dir))
 }
 
-/** Seats running on this machine, by model family, from the live index; `except` leaves one seat out. */
-export async function liveFamilies($: EngineInterface, except?: string): Promise<Record<string, number>> {
-  const live = await jsonFiles($, join(await seatHome($), 'live'))
+/** Seats running on this machine, by quota bucket, from the live index. */
+async function liveBuckets($: EngineInterface): Promise<Record<string, number>> {
   const counts: Record<string, number> = {}
-  for (const entry of live as Array<{ id?: unknown, vendor?: unknown, model?: unknown }>) {
-    if (entry?.id === except || typeof entry?.vendor !== 'string' || !(entry.vendor in ADAPTERS)) continue
-    const family = familyOf({ vendor: entry.vendor as SeatVendor, model: String(entry.model ?? ''), effort: '' })
-    counts[family] = (counts[family] ?? 0) + 1
+  for (const entry of await jsonFiles($, join(await seatHome($), 'live'))) {
+    const bucket = liveBucket(entry)
+    if (bucket !== undefined) counts[bucket] = (counts[bucket] ?? 0) + 1
   }
   return counts
 }
@@ -108,9 +105,10 @@ export async function decide($: EngineInterface, marker: Marker, set: Extract<Ca
   const ledger = await ledgerNow($, settings.busyAt)
   const standings = scopes.map(list => stateOf(ledger, list))
   const pinned = ('vendor' in marker || ('account' in marker && marker.account !== undefined)) && chain[0] === listed[0]
-  const live = await liveFamilies($)
+  const live = await liveBuckets($)
   const options = chain.map((candidate, index) => ({
-    state: standings[index]?.state ?? 'unknown', family: familyOf(candidate), firstRank: firstRank(candidate, set.firsts, FACTS),
+    state: standings[index]?.state ?? 'unknown', bucket: scopes[index]?.[0] ?? '', room: roomOf(ledger, scopes[index] ?? [], now),
+    firstRank: firstRank(candidate, set.firsts, FACTS),
   }))
   const order = rank(options, { tier: marker.tier, pinned, live })
   // The Claude fallback runs only when every candidate the line named is out.
@@ -134,8 +132,11 @@ export async function decide($: EngineInterface, marker: Marker, set: Extract<Ca
     else if (option.firstRank > chosen.firstRank) {
       trail.push(nameOf(candidate) + ' passed over (job ' + marker.job + ' tries ' + matchWord(set.firsts[chosen.firstRank] as Match) + ' first)')
     } else {
-      const [runs, chosenRuns] = [live[option.family] ?? 0, live[chosen.family] ?? 0]
-      trail.push(nameOf(candidate) + ' passed over (' + option.family + ' runs ' + runs + ', ' + chosen.family + ' runs ' + chosenRuns + ')')
+      const [runs, chosenRuns] = [live[option.bucket] ?? 0, live[chosen.bucket] ?? 0]
+      const chosenName = nameOf(chain[position] as Candidate)
+      trail.push(nameOf(candidate) + ' passed over (' + (runs !== chosenRuns
+        ? 'seats on its quota: ' + runs + ', on ' + chosenName + '\'s: ' + chosenRuns
+        : 'room ' + Math.round(option.room) + ', ' + chosenName + ' room ' + Math.round(chosen.room)) + ')')
     }
   }
   if (position === fallback && set.fallback) trail.push(set.fallback.from + ' had no quota; fell back to ' + nameOf(chain[fallback] as Candidate))

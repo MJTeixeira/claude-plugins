@@ -106,6 +106,7 @@ const first = request.candidates[request.first] ?? request.candidates[0]
 writeAtomic(liveFile(home, id), JSON.stringify({
   schema: SEAT_SCHEMA, id, sessionId: seat.sessionId, dir, description: seat.description, tier: seat.tier, createdAt: seat.createdAt,
   status: 'running', vendor: first?.vendor, model: first?.model, effort: first?.effort, ...(first?.account ? { account: first.account } : {}),
+  ...(typeof request.scopes?.[request.first]?.[0] === 'string' ? { bucket: request.scopes[request.first][0] } : {}),
 }, null, 2))
 // No handle of the supervisor's may stay open in the seat folder: Windows cannot remove a folder that holds an open file.
 spawn(process.execPath, [join(dir, 'runtime', 'supervise.mjs'), dir], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
