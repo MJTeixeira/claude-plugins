@@ -236,9 +236,8 @@ async function pickMode($: EngineInterface, mode: Mode): Promise<void> {
   if (await setMode($, mode) === 'autopilot.') await sendDigest($)
 }
 
-async function tick($: EngineInterface): Promise<void> {
-  const s = await read($, conduitState)
-  if (s.mode === 'off') return
+/** One animation frame while paired; marks the cards read while the pane shows. */
+async function tick($: EngineInterface, s: Conduit): Promise<void> {
   const pane = (await $.ui.panes()).find(one => one.id === PANE)
   if (!pane?.isShown) return
   if (s.unread > 0) {
@@ -246,6 +245,27 @@ async function tick($: EngineInterface): Promise<void> {
     await retitle($)
   }
   if ((await $.session.surfaces()).includes('terminal')) await update($, tickState, n => n + 1)
+}
+
+// The frame timer runs only while paired: an unpaired session never wakes for it. A hot reload stops it with the old copy.
+let ticker: Timer | undefined
+
+function stopTicking(): void {
+  ticker?.cancel()
+  ticker = undefined
+}
+
+/** Starts the frame timer if paired and none runs; ends it if not paired. */
+async function keepTicking($: EngineInterface): Promise<void> {
+  if ((await read($, conduitState)).mode === 'off') return stopTicking()
+  ticker ??= $.clock.every(TICK_MS, () => frame($))
+}
+
+/** One frame; off from the tab's mode picker ends the timer here. */
+async function frame($: EngineInterface): Promise<void> {
+  const s = await read($, conduitState)
+  if (s.mode === 'off') return stopTicking()
+  await tick($, s)
 }
 
 const shown = (cards: readonly Card[]): Card[] => cards.filter(card => card.status !== 'dismissed').slice().reverse()
@@ -305,10 +325,13 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'conduit', description: 'Pair with a companion session: on [peer], off, on-call, watch, autopilot, ask [question]' })
-    $.clock.every(TICK_MS, () => tick($))
-    // session.start comes again on an enable, a respawn or a reload, while $.state survives: keep a live pairing.
+    // session.start comes again on an enable, a respawn or a reload, while $.state survives: keep a live pairing,
+    // and its one timer, started afresh in case the engine stopped the last one.
+    stopTicking()
+    await keepTicking($)
     if (settings.startPaired && settings.peer !== '' && (await read($, conduitState)).mode === 'off') {
-      void pair($, settings.peer, settings.mode, false).then(text => {
+      void pair($, settings.peer, settings.mode, false).then(async text => {
+        await keepTicking($)
         if (!text.startsWith('paired with')) $.ui.toast(text)
       }, () => $.ui.toast('the peer list could not be read.'))
     }
@@ -327,10 +350,13 @@ export const register: Register = (on, options) => {
     if (verb === 'on') {
       const peer = tail || settings.peer
       if (!peer) return said('name the companion session: /conduit on <peer>, or set peer in the plugin settings.')
-      return said(await pair($, peer, settings.mode, true))
+      const text = await pair($, peer, settings.mode, true)
+      await keepTicking($)
+      return said(text)
     }
     if (verb === 'off' || verb === 'on-call' || verb === 'watch' || verb === 'autopilot') {
       const text = await setMode($, verb)
+      await keepTicking($)
       if (verb === 'autopilot' && text === 'autopilot.') await sendDigest($)
       return said(text)
     }

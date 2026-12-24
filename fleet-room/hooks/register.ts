@@ -12,7 +12,7 @@ import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
 const ASK_TOOL = 'mcp__fleet-room__ask'
-export const LOADED_VERSION = '0.13.1'
+export const LOADED_VERSION = '0.13.2'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',

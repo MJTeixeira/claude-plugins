@@ -5,6 +5,24 @@ import net from 'node:net'
 import { join } from 'node:path'
 
 const WIN = process.platform === 'win32'
+const REPLACE_TRIES = 100
+const REPLACE_WAIT_MS = 20
+const replaceWait = () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, REPLACE_WAIT_MS) }
+
+/**
+ * Renames `from` over `to`. Windows refuses that while any process has `to` open, and a seat's files are read by the
+ * session and by other seats, so there a refusal is tried again until the reader is done, for about two seconds. `wait` runs between two tries.
+ */
+export const replaceFile = (from, to, wait = replaceWait) => {
+  for (let tries = 1; ; tries++) {
+    try {
+      return renameSync(from, to)
+    } catch (error) {
+      if (!WIN || tries === REPLACE_TRIES || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error
+      wait()
+    }
+  }
+}
 const ANSWER_MS = 1_000
 const CONNECT_MS = 1_000
 const QUERY_MS = 10_000

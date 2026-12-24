@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { claudeConfigEnv, withoutClaudeAuth } from './claude-auth.mjs'
 import { after, every, offset } from './clock.mjs'
 import { command } from './command.mjs'
-import { LAUNCHER_CHECK_MS, LAUNCHER_GRACE_MS, claimFile, createdAt, outsideRecorder, taskkillTree, withoutVariables } from './liveness.mjs'
+import { LAUNCHER_CHECK_MS, LAUNCHER_GRACE_MS, claimFile, createdAt, outsideRecorder, replaceFile, taskkillTree, withoutVariables } from './liveness.mjs'
 
 const WIN = process.platform === 'win32'
 const self = fileURLToPath(import.meta.url)
@@ -70,7 +70,7 @@ let finished = false
 
 const writeAtomic = (path, text) => {
   writeFileSync(path + '.tmp', text)
-  renameSync(path + '.tmp', path)
+  replaceFile(path + '.tmp', path)
 }
 
 const recordOutside = outsideRecorder(dir, appendFileSync)

@@ -163,11 +163,12 @@ async function listNames($: EngineInterface, dir: string): Promise<string[]> {
   }
 }
 
-async function liveEntries($: EngineInterface, home: string): Promise<LiveEntry[]> {
+/** The machine's live entries: their file names, and those that name a seat. */
+async function liveEntries($: EngineInterface, home: string): Promise<{ names: string[], entries: LiveEntry[] }> {
   const live = join(home, 'live')
-  const entries = await Promise.all((await listNames($, live)).filter(name => name.endsWith('.json'))
-    .map(async name => asObject(readJson(await readText($, join(live, name)))) as LiveEntry | undefined))
-  return entries.filter((entry): entry is LiveEntry => typeof entry?.id === 'string' && typeof entry.dir === 'string')
+  const names = (await listNames($, live)).filter(name => name.endsWith('.json'))
+  const entries = await Promise.all(names.map(async name => asObject(readJson(await readText($, join(live, name)))) as LiveEntry | undefined))
+  return { names, entries: entries.filter((entry): entry is LiveEntry => typeof entry?.id === 'string' && typeof entry.dir === 'string') }
 }
 
 /** The request accept.mjs makes a seat from: everything the hook decided and the session knows. */
@@ -300,7 +301,8 @@ export async function poll($: EngineInterface): Promise<void> {
   const home = await seatHome($)
   const ids = await lineage($)
   await deliverMail($, home, ids)
-  const shown = (await liveEntries($, home)).filter(entry => ids.includes(entry.sessionId)).map((entry): Shown => ({ ...entry, startedAt: entry.createdAt }))
+  const live = await liveEntries($, home)
+  const shown = live.entries.filter(entry => ids.includes(entry.sessionId)).map((entry): Shown => ({ ...entry, startedAt: entry.createdAt }))
   for (const seat of shown) {
     watched.add(seat.id)
     await putSeat($, seat, await liveTokens($, seat), await readActivity($, seat))
@@ -316,6 +318,8 @@ export async function poll($: EngineInterface): Promise<void> {
   noticeStalled($, stalls.filter((stall): stall is Stall => stall !== undefined), now)
   if (now - adoptedAt < ADOPT_EVERY_MS) return
   adoptedAt = now
+  // adopt.mjs has nothing to do on a machine with no live entry, so an idle machine starts no node each minute.
+  if (live.names.length === 0) return
   await $.process.run(['node', join($.plugin.root, 'bin', 'adopt.mjs'), home], { timeoutMs: 60_000 })
 }
 

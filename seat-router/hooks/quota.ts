@@ -1,5 +1,5 @@
-import { atom, update } from 'claude-code'
-import type { EngineInterface } from 'claude-code'
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, FsEntry } from 'claude-code'
 import type { SeatQuotaDisplay, SeatVendor } from '../types/index'
 import { ADAPTERS } from '../bin/vendors/index.mjs'
 import { LEDGER_SCHEMA, RULES, composedRecently, due, merge, roomOf, stateOf } from '../bin/core/ledger.mjs'
@@ -22,17 +22,28 @@ async function quotaDir($: EngineInterface): Promise<string> {
   return join(await seatHome($), 'quota')
 }
 
+// Each file as last parsed, by path: one the listing shows unchanged (same time and size) is not read again.
+const parsed = new Map<string, { mtimeMs: number, size: number, value: unknown }>()
+
 async function jsonFiles($: EngineInterface, dir: string): Promise<unknown[]> {
-  let names: string[]
+  let listed: FsEntry[]
   try {
-    names = (await $.fs.list(dir)).filter(entry => entry.kind === 'file' && entry.name.endsWith('.json')).map(entry => entry.name)
+    listed = (await $.fs.list(dir)).filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
   } catch {
     return []
   }
-  const read = await Promise.all(names.map(async name => {
-    try { return JSON.parse(await $.fs.read(join(dir, name))) as unknown } catch { return undefined }
+  const paths = new Set(listed.map(entry => join(dir, entry.name)))
+  for (const path of parsed.keys()) if (path.startsWith(dir + '/') && !paths.has(path)) parsed.delete(path)
+  const files = await Promise.all(listed.map(async ({ name, mtimeMs, size }) => {
+    const path = join(dir, name)
+    const known = parsed.get(path)
+    if (known?.mtimeMs === mtimeMs && known.size === size) return known.value
+    let value: unknown
+    try { value = JSON.parse(await $.fs.read(path)) } catch { return undefined }
+    parsed.set(path, { mtimeMs, size, value })
+    return value
   }))
-  return read.filter(file => file !== undefined)
+  return files.filter(file => file !== undefined)
 }
 
 /** Every writer's quota file on this machine, as written; the ledger validates them. */
@@ -180,6 +191,8 @@ export async function refreshBand($: EngineInterface, vendors: readonly External
     const display: SeatQuotaDisplay = { vendor, state: standing.state, ...back, windows }
     return [vendor, display]
   }))
+  // An unchanged band is not written, so the bands drawn from it are not drawn again for nothing.
+  if (JSON.stringify(await read($, quotasState)) === JSON.stringify(quotas)) return
   await update($, quotasState, () => quotas)
 }
 
