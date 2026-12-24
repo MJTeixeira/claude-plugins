@@ -54,6 +54,7 @@ export type WindowView = {
     usedPct: number;
     state: State;
     minutes?: number;
+    resetsAt?: number;
 };
 export type ScopeView = {
     state: State;
@@ -96,6 +97,13 @@ export declare const stateOf: (ledger: Ledger, scopes: readonly string[]) => {
     until?: number;
     scope?: string;
 };
+/**
+ * Pure. The quota a candidate would leave unused at its long windows' resets: over the windows of RULES.paceMinutes or
+ * more with a reset time, of the scopes it draws on, the unused percent minus the percent of the window still to run,
+ * the worst of them. Positive is quota that would go to waste. 0 when it has no such window or its state is unknown.
+ * @param {Ledger} ledger @param {readonly string[]} scopes @param {number} now @returns {number}
+ */
+export declare const roomOf: (ledger: Ledger, scopes: readonly string[], now: number) => number;
 /**
  * Pure. The wants a refresh should read now: none read in the last ACTIVE_EVERY_MS; of the rest, those with a scope
  * in use that no reading names from that long ago, a model's bucket gone stale, or no read for a day.

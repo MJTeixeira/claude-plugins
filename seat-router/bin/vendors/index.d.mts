@@ -270,6 +270,13 @@ export { NO_BUILD_SERVERS, durationName, guarded, oneLine } from './shared.mjs';
 export { toolAction, usageTokens } from './claude.mjs';
 export declare const EXPLICIT_VENDORS: VendorId[];
 export declare const familyOf: (candidate: any) => any;
+/**
+ * The quota bucket a live entry's seat draws on: the one it names, or for an entry with none, its CLI's bucket where
+ * that needs no account. A Claude entry with none counts nowhere, since its account is not known, nor does one of a CLI
+ * this version does not know.
+ * @param {unknown} entry @returns {string | undefined}
+ */
+export declare const liveBucket: (entry: unknown) => string | undefined;
 /** @type {import('../core/policy.mjs').Facts} */
 export declare const FACTS: import('../core/policy.mjs').Facts;
 /**

@@ -11,9 +11,9 @@ import { closeSync, openSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { command } from './command.mjs'
-import { ADAPTERS, NO_BUILD_SERVERS, familyOf, guarded as runsGuarded } from './vendors/index.mjs'
+import { ADAPTERS, NO_BUILD_SERVERS, guarded as runsGuarded, liveBucket } from './vendors/index.mjs'
 import { claimOf, deliveryFile, liveFile, mailDir, outcomeFile } from './core/layout.mjs'
-import { RULES, merge, stateOf, withObservations } from './core/ledger.mjs'
+import { RULES, merge, roomOf, stateOf, withObservations } from './core/ledger.mjs'
 import { DEADLINE_MS, HUNG_PREFIX, SEAT_SCHEMA, outcomeOf, reportText, step } from './core/lifecycle.mjs'
 import { OWNER_GUARD_NOTE, reviewerNote } from './guard-notes.mjs'
 import * as io from './io-node.mjs'
@@ -119,19 +119,19 @@ const main = async dir => {
   }
 
   const standings = () => {
-    const ledger = merge(quotaFiles(home), Date.now(), seat.busyAt ?? DEFAULT_BUSY_AT)
+    const now = Date.now()
+    const ledger = merge(quotaFiles(home), now, seat.busyAt ?? DEFAULT_BUSY_AT)
     const running = {}
     for (const entry of liveEntries(home)) {
-      if (entry.id === seat.id || !(entry.vendor in ADAPTERS)) continue
-      const family = familyOf({ vendor: entry.vendor, model: String(entry.model ?? ''), effort: '' })
-      running[family] = (running[family] ?? 0) + 1
+      const bucket = entry.id === seat.id ? undefined : liveBucket(entry)
+      if (bucket !== undefined) running[bucket] = (running[bucket] ?? 0) + 1
     }
     return {
       quota: seat.candidates.map((_, index) => {
         const { state, until } = stateOf(ledger, scopesOf(index))
-        return { state, ...(until === undefined ? {} : { until }) }
+        return { state, ...(until === undefined ? {} : { until }), room: roomOf(ledger, scopesOf(index), now) }
       }),
-      families: seat.candidates.map(candidate => familyOf(candidate)), running,
+      buckets: seat.candidates.map((_, index) => scopesOf(index)[0] ?? ''), running,
     }
   }
 
@@ -247,7 +247,7 @@ const main = async dir => {
     }
     writeAtomic(join(folder, 'attempt.json'), JSON.stringify({ n, index, startedAt: Date.now(), rankedAs: tree.quota?.[index]?.state ?? 'unknown',
       ...(resume === undefined ? {} : { resume }), ...(rerun ? { rerun: true } : {}), ...(WIN ? { pipe: pipeName() } : {}) }))
-    updateLive({ status: 'running', vendor: candidate.vendor, model: candidate.model, effort: candidate.effort, account: candidate.account, solo: solo(candidate), attemptAt: Date.now(), stalled: undefined, stalledAt: undefined })
+    updateLive({ status: 'running', vendor: candidate.vendor, model: candidate.model, effort: candidate.effort, account: candidate.account, bucket: scopesOf(index)[0], solo: solo(candidate), attemptAt: Date.now(), stalled: undefined, stalledAt: undefined })
     const adapter = ADAPTERS[candidate.vendor]
     const isOwner = seat.tier === 'owner'
     const main = !isOwner && guarded ? await mainCheckouts() : []

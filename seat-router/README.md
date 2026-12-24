@@ -131,17 +131,25 @@ for those. It orders the rest by these rules, the first rule first:
    then unknown, because an owner that runs out of quota after it commits cannot move. A candidate
    that is out is never tried.
 3. The job's `first` rules.
-4. The model family with the fewest seats running on this machine, from every session. Three sized
-   seats called in one message land on three families when all three are free.
-5. The order of the size's list.
+4. The quota bucket with the fewest seats running on this machine, from every session. A bucket is
+   the vendor scope a candidate draws on: codex's account, agy's Gemini bucket, agy's third-party
+   bucket, or one Claude account. A model's own cap, such as Fable's, is not a bucket of its own
+   here. So a seat on the session's Claude does not count against agy's Claude. Three sized seats
+   called in one message land on three buckets when all three are free.
+5. The most room. Room is quota that would go unused at a reset. For each window of 7 days or
+   more with a reset time, it is the unused percentage minus the percentage of the window still to
+   run, and the worst window counts. A candidate with no such window, or whose reading is unknown,
+   has a room of 0. Room compares in bands of 10 points.
+6. The order of the size's list.
 
 A line that names a non-Claude CLI, family or model adds the size's Claude on the session's account
 after all of these. It is tried only when every named model has failed or is out of quota and at
 least one is out of quota, and never when the job excludes Claude.
 
-Two candidates in one state keep their order whatever their percentages, so a reading that moves a
-point does not reorder them. A running seat that fails over orders its candidates again by the same
-rules, with quota as it stands at that moment.
+Within one state, only room reorders by percentages, and only in bands of 10 points, so a reading
+that moves a point rarely reorders them. Short windows count only through their state. A running
+seat that fails over orders its candidates again by the same rules, with quota and running seats as
+they stand at that moment.
 
 ## Quota
 
@@ -284,7 +292,7 @@ for it set `pluginConfigs["<id>"].options` in `settings.json`.
 While delegate mode is on, the session sends code work to owner seats. Code work is a feature, a
 refactor, a bug fix or a performance task, a PR owner with its fix rounds, and their helpers. Each
 goes out as `seat: <size> owner code` with `isolation: "worktree"`, at the size its effort maps to,
-or standard when none is named. The mod spreads these seats across model families by quota. The
+or standard when none is named. The mod spreads these seats across quota buckets. The
 session keeps the planning, the briefs, the verdicts, the merges it owns and every reply to you.
 
 With `delegate` at `auto`, the mode is on while any window of the session's Claude account is busy

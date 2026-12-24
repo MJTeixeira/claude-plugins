@@ -83,6 +83,7 @@ export type Verdict = {
 export type Standing = {
     state: State;
     until?: number;
+    room?: number;
 };
 export type Tree = {
     seat: Seat;
@@ -96,7 +97,7 @@ export type Tree = {
     slotTaken: boolean[];
     effectFailed?: string;
     quota?: Standing[];
-    families?: string[];
+    buckets?: string[];
     running?: Record<string, number>;
     verdict?: Verdict;
     released: boolean;

@@ -2,7 +2,7 @@ import type { EngineInterface, Timer, ToolCallInput } from 'claude-code'
 import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, messagesAfter, need, newest, roomOf, threadOf, typing, whoAmI } from './discord'
 import type { ChannelInfo, Link, Outcome } from './discord'
 import { asSnowflake, compose, expandHome, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, THREAD_LOOP_CAP, wakeText } from './room'
-import type { Batch, Candidate, Checkpoint, Conversation, Me, Message, Pending, Place, Room, Snowflake } from './room'
+import type { Batch, Candidate, Checkpoint, Conversation, LeftOut, Me, Message, Pending, Place, Room, Snowflake } from './room'
 import { holdPresence } from './presence'
 import type { GatewayEvent, Presence } from './presence'
 import { isLive, processStamp, restore, SETTLE_FAILED, slot, submitNext } from './wake'
@@ -39,15 +39,19 @@ let isPostLost = false
 async function isPostListed($: EngineInterface): Promise<boolean> {
   return (await $.tool.list()).some(tool => tool.name === TOOL)
 }
+/** Registers the post and ask tools again, `missing` naming those no longer listed. */
+export async function restorePost($: EngineInterface, room: Room, missing: readonly string[]): Promise<void> {
+  if (missing.includes(TOOL)) isPostLost = true
+  $.ui.log('fleet-room: ' + missing.join(', ') + ' missing; registering again.', {to: 'debug'})
+  await registerPost($, room)
+}
 /**
  * Whether a wake may go out: the session can reply only while the post tool is listed, so a missing one is registered
  * again first. One that still is not listed holds the wake for a later poll rather than waking a session that cannot reply.
  */
 async function canReply($: EngineInterface, room: Room): Promise<boolean> {
   if (await isPostListed($)) return true
-  isPostLost = true
-  $.ui.log('fleet-room: the post tool was missing; registering it again.', {to: 'debug'})
-  try { await registerPost($, room) } catch { return false }
+  try { await restorePost($, room, [TOOL]) } catch { return false }
   return isPostListed($)
 }
 const TALK_DENY = 'fleet-room talk-only wake: only its post tool may run, including in subagents. The operator must post in the Discord thread to unlock other tools; phone input does not unlock them.'
@@ -327,21 +331,28 @@ const runsOf = (messages: readonly Message[], coverage: (id: Snowflake) => Cover
   }
   return runs
 }
+type ReadBack = { unread: Message[], leftOut?: LeftOut, isShort?: boolean, isWhole: boolean }
 /**
- * What was posted in a conversation since this bot's last wake there, read from Discord as the wake goes out. It reaches back no
- * further than the idle time before the first waking message, since older messages belong to another conversation, and leaves
- * out what an ask received or holds. Undefined when Discord could not be read.
+ * What was posted in a conversation since this bot's last wake there, read from Discord as the wake goes out. It shows nothing
+ * older than the idle time before the first waking message, since older messages belong to another conversation, and leaves
+ * out what an ask received or holds. It reads back to the last wake to tell whether the operator wrote among those older ones.
+ * Not whole when Discord could not be read, or the read stopped at its page limit before the idle time.
  */
-async function readBack($: EngineInterface, w: Watch, conv: Conv): Promise<Message[] | undefined> {
+async function readBack($: EngineInterface, w: Watch, conv: Conv): Promise<ReadBack> {
   const floor = timeSnowflake(mintedAt(conv.pending[0]!.message.id) - w.room.idleMs)
-  const after = conv.read && isNewer(conv.read, floor) ? conv.read : floor
-  const result = await messagesAfter($, w.link, conv.conversation.id, after)
-  if (result.kind === 'ok') {
-    const coverage = await coverageIn($, w, conv.conversation)
-    return result.value.messages.filter(message => coverage(message.id) === 'listener')
+  const result = await messagesAfter($, w.link, conv.conversation.id, conv.read ?? floor)
+  if (result.kind !== 'ok') {
+    $.ui.log('fleet-room: could not read back thread ' + conv.conversation.id + ' (' + result.why + '); the wake shows only its new messages.', {to: 'debug'})
+    return {unread: [], leftOut: 'unread', isWhole: false}
   }
-  $.ui.log('fleet-room: could not read back thread ' + conv.conversation.id + ' (' + result.why + '); the wake shows only its new messages.', {to: 'debug'})
-  return undefined
+  const coverage = await coverageIn($, w, conv.conversation)
+  const messages = result.value.messages.filter(message => coverage(message.id) === 'listener')
+  const isOperatorLeft = messages.some(message => !isNewer(message.id, floor) && !message.isSystem && message.author.id === w.room.operator)
+  const isOlderUnread = result.value.gap && conv.read !== undefined && !isNewer(conv.read, floor)
+  const oldest = result.value.messages[0]
+  const isShort = result.value.gap && (!oldest || isNewer(oldest.id, floor))
+  return {unread: messages.filter(message => isNewer(message.id, floor)), isShort, isWhole: !isShort,
+    leftOut: isOperatorLeft ? 'operator' : isOlderUnread ? 'maybe' : undefined}
 }
 async function sinceOf($: EngineInterface, key: string): Promise<Snowflake> {
   const stored = await $.store.get(key)
@@ -391,11 +402,7 @@ async function poll($: EngineInterface, isScheduled: boolean): Promise<void> {
       w.presence = undefined
       return
     }
-    if (isScheduled) {
-      w.leaseTicks++
-      // No event tells a mod its tools were dropped, so each scheduled poll checks that the post tool is still listed.
-      await canReply($, w.room)
-    }
+    if (isScheduled) w.leaseTicks++
     if (w.leaseTicks >= 2 && !w.presence) w.presence = holdPresence($, w.link.token, isDmOn(w.room), event => onGateway($, event))
     const active = need(await activeThreads($, w.link, w.phase.guild, parentsOf(w.room)))
     const chat = w.room.chat ? homeNeed($, await chatOf($, w.link, w.room.chat), 'the chat channel') : undefined
@@ -495,9 +502,9 @@ export async function roomCompose($: EngineInterface): Promise<{ wake: Batch, te
   for (const conv of w.convs.values()) {
     const candidate = await screen($, w, conv)
     await persist($, w, conv)
-    const unread = candidate.pending.length ? await readBack($, w, conv) : []
-    if (!unread) isWhole = false
-    candidates.push({...candidate, unread: unread ?? []})
+    const read = candidate.pending.length ? await readBack($, w, conv) : {unread: [], isWhole: true}
+    if (!read.isWhole) isWhole = false
+    candidates.push({...candidate, unread: read.unread, leftOut: read.leftOut, isShort: read.isShort})
   }
   const batch = compose(candidates, 'w-' + crypto.randomUUID())
   if (!batch) return undefined

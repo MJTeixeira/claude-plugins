@@ -78,7 +78,7 @@ const seatRules = (vendors: readonly ExternalVendor[], usable: Usable, mixFanout
     + '`' + explicit + '`, which runs that model, and only while it is out moves to the other models of its family in its effort\'s size, at that effort. '
     + 'A line that names a CLI, family or model other than Claude moves to the size\'s Claude model on this session\'s account when every named model has failed or is out of quota and at least one is out of quota, '
     + 'unless its job excludes Claude. A task that names an '
-    + 'effort maps to a size: low or medium is light, high is standard, xhigh or max is heavy. Sizes, in the order tried: '
+    + 'effort maps to a size: low or medium is light, high is standard, xhigh or max is heavy. Sizes, in list order: '
     + SIZES.map(size => size + ' = ' + usable[size].map(formatCandidate).join(', ')).join('; ') + '.'
     + jobSentence(jobs, all, policies) + '\n'
     + 'A seat is a fresh context: it sees only its brief and its folder, so the brief carries '
@@ -112,7 +112,7 @@ const delegateRules = (setting: Delegate, reason: string | undefined, jobs: read
   if (reason !== undefined) {
     return '\nDelegate mode is on (' + reason + '): code work goes to owner seats. A feature, refactor, bug fix or performance task, '
       + 'a PR owner with its fix rounds, and their helpers go out as `seat: <size> owner' + (jobs.includes(CODE_JOB) ? ' ' + CODE_JOB : '') + '` with `isolation: "worktree"`, the size '
-      + 'the task\'s effort maps to (standard when none is named); the mod spreads them across model families by quota. This '
+      + 'the task\'s effort maps to (standard when none is named); the mod spreads them across quota buckets. This '
       + 'session keeps the planning, briefs, verdicts, the merges it owns and every reply to the person.'
   }
   return setting === 'auto'
