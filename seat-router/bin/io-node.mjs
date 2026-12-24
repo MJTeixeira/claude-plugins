@@ -1,10 +1,10 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { closeSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { HUNG_PREFIX } from './core/lifecycle.mjs'
-import { claimFile, cliState, group, holdEndpoint, probe, windowsPowerShell } from './liveness.mjs'
+import { claimFile, cliState, group, holdEndpoint, probe, replaceFile, windowsPowerShell } from './liveness.mjs'
 
 const WIN = process.platform === 'win32'
 /** How long accept.mjs and prune-seats.mjs give each command they run; one that runs out was not done. */
@@ -31,7 +31,7 @@ export const writeAtomic = (path, text) => {
   mkdirSync(dirname(path), { recursive: true })
   const temp = path + '.' + process.pid + '.tmp'
   writeFileSync(temp, text, { mode: 0o600 })
-  renameSync(temp, path)
+  replaceFile(temp, path)
 }
 
 export const exists = path => lstatSync(path, { throwIfNoEntry: false }) !== undefined
