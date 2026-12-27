@@ -39,3 +39,5 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 8. If a draft PR exists, mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 
 9. Clean up all **implementer subagent** worktrees.
+
+10. If the work has a PR, read [`implement`](../implement/SKILL.md) and follow its steps 7 and 8 on that PR: wait for CI, then the one AI review, with the same round and blocking rules. Brief the reviewer with every ticket's `Acceptance:` bullets.

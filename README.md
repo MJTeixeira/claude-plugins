@@ -107,7 +107,7 @@ The flow targets a repository with one linked GitHub Project board titled
 issue per fresh window: tdd, its `Verify:` line, verify, comment cleanup,
 `code4food-general:review`, the PR, then one AI review after CI passes), or `/implement-spec` (every ticket
 of one spec in a single run: parallel subagents in worktrees, one integration
-branch, one PR). On-ramps: `/diagnosing-bugs` when
+branch, one PR, then the same AI review). On-ramps: `/diagnosing-bugs` when
 something is broken, `/improve-codebase-architecture` for deepening work,
 `/research` before a decision that needs reading, `/retro` to turn sessions
 and reviews into coding standards or lints, `/teach` when the project's
