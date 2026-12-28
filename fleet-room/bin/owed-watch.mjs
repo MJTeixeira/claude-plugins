@@ -101,7 +101,7 @@ const speaksTo = (sentence, message, addressable) => {
 
 /** The line the ask tool writes before the mentions of the bots it asks: `<session> @ <bot>:`. */
 const ASK_HEADER = /^[^\n]* @ [^\n]*:\n(?=<@)/
-/** A message type of matrix `baseline/CLAUDE.md` rule 10 that settles who owes; BLOCKED settles nothing, so it is not here. */
+/** A message type that settles who owes; BLOCKED settles nothing, so it is not here. */
 const TYPE = /^[\s*_]*(ASK|DO|DONE|DECIDED)(?![\p{L}\p{N}-])/u
 
 const LEADING_ROLE = /^<@&\d+>[\s,:;—–/]*/u
