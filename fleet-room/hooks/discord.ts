@@ -6,7 +6,8 @@ const API = 'https://discord.com/api/v10'
 const USER_AGENT = 'DiscordBot (https://github.com/MJTeixeira/claude-plugins, 0.2.1)'
 const PAGE = 100
 export const MAX_PAGES = 10
-const MAX_POST_CHARS = 2_000
+/** The most characters Discord takes in one message from a bot. */
+export const MAX_POST_CHARS = 2_000
 export type Failure =
   | { kind: 'halt', scope: 'room' | 'conversation', why: string }
   | { kind: 'wait', until: number, why: string }
@@ -213,31 +214,14 @@ export const capHistory = (cap: number, messages: readonly Message[]): boolean =
   const said = messages.filter(message => !message.isSystem)
   return said.length >= cap + 1 || said.some(message => isHuman(message.author))
 }
-export const chunks = (text: string): string[] => {
-  const parts: string[] = []
-  let rest = text
-  while (rest.length > MAX_POST_CHARS) {
-    const newline = rest.lastIndexOf('\n', MAX_POST_CHARS - 1)
-    let end = newline >= 0 && rest.slice(0, newline + 1).trim() ? newline + 1 : MAX_POST_CHARS
-    if (end === MAX_POST_CHARS && /[\uD800-\uDBFF]/.test(rest[end - 1]!)) end--
-    const part = rest.slice(0, end)
-    if (part.trim()) parts.push(part)
-    rest = rest.slice(end)
-  }
-  if (rest.trim()) parts.push(rest)
-  return parts
-}
-export async function send($: EngineInterface, link: Link, conversation: Snowflake, text: string, maxMessages = Infinity, users?: readonly Snowflake[]): Promise<Outcome<Snowflake[]>> {
-  const ids: Snowflake[] = []
-  const parts = chunks(text)
-  if (parts.length > maxMessages) return {kind: 'error', why: 'This reply exceeds the remaining bot message cap; shorten it or wait for a human post.'}
-  for (const content of parts) {
-    const result = await call($, link, 'conversation', 'POST', '/channels/' + conversation + '/messages', value => idOf(objectOf(value).id),
-      { content, allowed_mentions: users ? {parse: [], users} : { parse: ['users', 'roles'] } })
-    if (result.kind !== 'ok') return { ...result, why: result.why + (ids.length ? ' Some chunks were posted; do not repeat the whole message.' : '') }
-    ids.push(result.value)
-  }
-  return { kind: 'ok', value: ids }
+const grouped = (count: number): string => String(count).replace(/\B(?=(\d{3})+$)/g, ',')
+/** Why a Discord message of `length` characters cannot be posted, or undefined when it can; `added` counts those the tool put in itself. */
+export const tooLong = (length: number, added = 0): string | undefined => length <= MAX_POST_CHARS ? undefined
+  : 'Not posted: the message is ' + grouped(length) + ' characters long' + (added ? ', ' + grouped(added) + ' of them added by this tool,' : '') + ' and ' + grouped(MAX_POST_CHARS)
+    + ' is the most. Shorten it and put the details behind a link.'
+export function send($: EngineInterface, link: Link, conversation: Snowflake, content: string, users?: readonly Snowflake[]): Promise<Outcome<Snowflake>> {
+  return call($, link, 'conversation', 'POST', '/channels/' + conversation + '/messages', value => idOf(objectOf(value).id),
+    { content, allowed_mentions: users ? {parse: [], users} : { parse: ['users', 'roles'] } })
 }
 export function startThread($: EngineInterface, link: Link, channel: Snowflake, name: string, place: Place = 'room'): Promise<Outcome<Conversation>> {
   return call($, link, 'room', 'POST', '/channels/' + channel + '/threads', value => ({ id: idOf(objectOf(value).id), name, place, isThread: true }), { name, type: 11 })

@@ -99,8 +99,43 @@ const speaksTo = (sentence, message, addressable) => {
   return undefined
 }
 
+/** The line the ask tool writes before the mentions of the bots it asks: `<session> @ <bot>:`. */
+const ASK_HEADER = /^[^\n]* @ [^\n]*:\n(?=<@)/
+/** A message type that settles who owes; BLOCKED settles nothing, so it is not here. */
+const TYPE = /^[\s*_]*(ASK|DO|DONE|DECIDED)(?![\p{L}\p{N}-])/u
+
+const LEADING_ROLE = /^<@&\d+>[\s,:;—–/]*/u
+
 /**
- * The ids a message asks something of. Outside code, quotes and links, a sentence that speaks to bots (see `speaksTo`) starts their
+ * The type a message starts with, after the mentions, and the ids mentioned before it; no `type` when it starts with none of `TYPE`.
+ * A bot's name before its mention is skipped, as in `ASK Bot (<@id>) DONE ...`, only when Discord gives the bot exactly that name.
+ * A type word alone is always the type, as in `ASK (<@id>)`.
+ */
+const typeOf = message => {
+  let rest = String(message.content).replace(ASK_HEADER, '')
+  const before = []
+  const heads = Object.entries(message.names ?? {}).flatMap(([id, names]) => names.filter(name => !/^(?:ASK|DO|DONE|DECIDED)$/.test(name)).map(name => ({ name, id })))
+  const mentionAt = () => {
+    const head = heads.find(({ name, id }) => [' (<@', ' (<@!'].some(join => rest.startsWith(name + join + id + '>')))
+    if (head) rest = rest.slice(head.name.length + 2)
+    return TYPE.test(rest) ? null : LEADING_MENTION.exec(rest) ?? LEADING_ROLE.exec(rest)
+  }
+  for (let match = mentionAt(); match; match = mentionAt()) {
+    if (match[1]) before.push(match[1])
+    rest = rest.slice(match[0].length)
+  }
+  return { type: TYPE.exec(rest)?.[1], before }
+}
+
+/** The ids a message mentions outside code and quotes, or pings without writing them, as a reply does. */
+const addressableIn = message => {
+  const written = mentionIds(message.content)
+  const outside = mentionIds(plain(message.content))
+  return new Set(message.mentions.filter(id => !written.has(id) || outside.has(id)))
+}
+
+/**
+ * The ids a message without a type asks something of. Outside code, quotes and links, a sentence that speaks to bots (see `speaksTo`) starts their
  * part, which runs to the next part. A part that asks, read after the bots it speaks to, makes its bots owe. A part that asks nothing
  * lends its bots to the next part that asks when it is mentions alone, or when it is one sentence and that part's first sentence asks
  * nothing (the ask follows news for several bots, and a sentence of PR numbers alone is no news); a longer part ends the lending,
@@ -114,8 +149,7 @@ const askedOf = message => {
   const content = String(message.content)
   const written = mentionIds(content)
   const text = plain(content)
-  const outside = mentionIds(text)
-  const addressable = new Set(message.mentions.filter(id => !written.has(id) || outside.has(id)))
+  const addressable = addressableIn(message)
   const asked = new Set(asks(content) ? message.mentions.filter(id => !written.has(id)) : [])
   const parts = []
   const inPreamble = []
@@ -239,8 +273,11 @@ export const fold = (ledger, messages, now, prState, config) => {
       }
     }
     if (!listens(message.author)) continue
-    for (const id of askedOf(message)) {
-      if (!listens(id) || id === message.author || answered.has(id)) continue
+    const { type, before } = typeOf(message)
+    if (type === 'DONE' || type === 'DECIDED') continue
+    const named = before.filter(id => message.mentions.includes(id) && listens(id))
+    for (const id of !type ? askedOf(message) : named.length ? named : addressableIn(message)) {
+      if (!listens(id) || id === message.author || (!type && answered.has(id))) continue
       const item = { thread: place, guild: message.guild, owner: id, waiter: message.author, kind: 'reply' }
       const key = keyOf(item)
       if (!items.has(key)) items.set(key, { key, ...item, ask: message.id, prs: [], since: message.at, stage: 'open' })
