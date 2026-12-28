@@ -1,5 +1,5 @@
 import type { EngineInterface, Timer, ToolCallInput } from 'claude-code'
-import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, messagesAfter, need, newest, roomOf, threadOf, typing, whoAmI } from './discord'
+import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, MAX_POST_CHARS, messagesAfter, need, newest, roomOf, threadOf, typing, whoAmI } from './discord'
 import type { ChannelInfo, Link, Outcome } from './discord'
 import { asSnowflake, compose, expandHome, fold, isDmOn, isNewer, isTalkOnly, mintedAt, PLACES, savedTarget, seed, stoppedText, THREAD_LOOP_CAP, wakeText } from './room'
 import type { Batch, Candidate, Checkpoint, Conversation, LeftOut, Me, Message, Pending, Place, Room, Snowflake } from './room'
@@ -19,7 +19,7 @@ const FORGET_MS = 30 * 24 * 60 * 60 * 1000
 const TOOL = 'mcp__fleet-room__post'
 const postSchema = (room: Room) => ({
   type: 'object', properties: {
-    text: {type: 'string', minLength: 1, maxLength: 8_000, description: 'What to say. <@id> mentions a participant; <@&id> mentions a role.'},
+    text: {type: 'string', minLength: 1, description: 'What to say, in at most ' + MAX_POST_CHARS + ' characters. <@id> mentions a participant; <@&id> mentions a role.'},
     thread: {type: 'string', minLength: 1, maxLength: 100, description: room.home || room.chat
       ? 'A configured channel id, its thread id or exact active thread name, or the operator direct-message id a wake names.'
       : 'A room thread id, room channel id, or exact active thread name.'},
@@ -28,9 +28,10 @@ const postSchema = (room: Room) => ({
 } as const)
 /** Lists the post tool; a name registered again replaces the tool, so this also brings back one the engine dropped. */
 export async function registerPost($: EngineInterface, room: Room): Promise<void> {
-  await $.tool.register({name: 'post', description: room.home || room.chat
+  await $.tool.register({name: 'post', description: (room.home || room.chat
     ? 'Post in the configured fleet-room Discord channels or the operator\'s direct messages as this machine\'s bot. Reply where a wake names, use an existing thread id or exact name, or start a room topic. Only this tool posts your reply.'
-    : 'Post in the fleet-room Discord room as this machine\'s bot. Reply in a wake\'s thread, use an existing room thread id or exact name, or start a topic. Only this tool posts your reply.',
+    : 'Post in the fleet-room Discord room as this machine\'s bot. Reply in a wake\'s thread, use an existing room thread id or exact name, or start a topic. Only this tool posts your reply.')
+    + ' A text over ' + MAX_POST_CHARS + ' characters is refused, never split: put the details behind a link.',
   inputSchema: postSchema(room), isDeferred: false})
   await $.tool.register(askTool())
 }

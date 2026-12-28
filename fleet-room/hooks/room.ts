@@ -178,8 +178,9 @@ export type BatchItem = { conversation: Conversation, shown: readonly Message[],
   direct: ReadonlySet<Snowflake>, answered: Checkpoint, peers: readonly Peer[], isRoleCalled: boolean, leftOut?: LeftOut, isShort?: boolean }
 export type Batch = { marker: string, mode: Mode, items: readonly BatchItem[] }
 export const MAX_PER_THREAD = 25
-export const MAX_MESSAGE_CHARS = 1_500
 export const MAX_WAKE_CHARS = 20_000
+/** What a wake's messages may take, its opening lines left aside. */
+export const WAKE_ROOM = MAX_WAKE_CHARS - 2_000
 export const WAKE_FORMAT = 2
 // A message line's header, marker and attachments note.
 const ROW_HEADER = 250
@@ -191,11 +192,15 @@ export const compose = (candidates: readonly Candidate[], marker: string): Batch
   const pending = candidates.filter(candidate => candidate.pending.length > 0)
   if (!pending.length) return undefined
   const mode: Mode = pending.some(candidate => !isTalkOnly(candidate.head)) ? 'act' : 'talk'
-  let budget = MAX_WAKE_CHARS - 2_000
+  const inMode = pending.filter(candidate => isTalkOnly(candidate.head) === (mode === 'talk'))
+  // A message no wake has room for goes out by itself, ahead of the others: waiting for room, it would wait forever.
+  const alone = inMode.find(candidate => rowCost(candidate.pending[0]!.message) > WAKE_ROOM - ITEM_BUDGET)
+  let budget = WAKE_ROOM
   const items: BatchItem[] = []
-  for (const candidate of pending.filter(candidate => isTalkOnly(candidate.head) === (mode === 'talk'))) {
+  for (const candidate of alone ? [alone] : inMode) {
     let left = budget - ITEM_BUDGET
-    const fits = (message: Message, count: number): boolean => count < MAX_PER_THREAD && rowCost(message) <= left
+    const fits = (message: Message, count: number): boolean =>
+      candidate === alone ? count === 0 : count < MAX_PER_THREAD && rowCost(message) <= left
     const selected: Pending[] = []
     for (const next of candidate.pending) {
       if (!fits(next.message, selected.length)) break
@@ -240,15 +245,7 @@ export const nameLabel = (name: string, max: number): string =>
   label(name.replace(/[()<>|@]/g, '').trim(), max).trim() || 'unnamed'
 /** Continuation lines start deeper than any message header, which starts with two spaces and a non-space. */
 const CONTINUATION = '\n    | '
-export const bodyOf = (content: string): string => {
-  const [first = '', ...rest] = content.split(LINE_BREAK)
-  let body = first.slice(0, MAX_MESSAGE_CHARS)
-  for (const line of rest) {
-    if (body.length + CONTINUATION.length > MAX_MESSAGE_CHARS) break
-    body = (body + CONTINUATION + line).slice(0, MAX_MESSAGE_CHARS)
-  }
-  return body
-}
+export const bodyOf = (content: string): string => content.split(LINE_BREAK).join(CONTINUATION)
 const headingOf = (conversation: Conversation): string => conversation.place === 'dm' ? 'Direct messages from the operator'
   : (conversation.place === 'chat' ? (conversation.isThread ? 'Chat thread "' : 'Chat channel "')
     : conversation.place === 'home' ? (conversation.isThread ? 'Home thread "' : 'Home channel "') : 'Thread "') + label(conversation.name, 100) + '"'

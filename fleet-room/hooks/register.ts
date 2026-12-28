@@ -1,9 +1,9 @@
 import type { EngineInterface, Register, SessionAppendInput, Timer, ToolCallInput } from 'claude-code'
-import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, need, newest, openLink, roomOf, send, startThread, threadOf, whoAmI } from './discord'
+import { activeThreads, capHistory, chatOf, dmWith, DiscordFailure, homeOf, need, newest, openLink, roomOf, send, startThread, threadOf, tooLong, whoAmI } from './discord'
 import type { Link } from './discord'
 import { briefsPrompted, resumeBriefs } from './briefs'
 import { chatsTool, humanPrompted, isCodexAvailable, pairTool, resumeLocal, sendTool } from './local'
-import { asSnowflake, capOf, capVerdict, expandHome, isDmOn, setupOf, tailBots, THREAD_LOOP_CAP, tokenIn } from './room'
+import { asSnowflake, capOf, capVerdict, expandHome, isDmOn, setupOf, THREAD_LOOP_CAP, tokenIn } from './room'
 import type { Conversation, Room, Setup, TokenSource } from './room'
 import { answered, guard, parentsOf, postScope, registerPost, restorePost, roomEnded, startWatch } from './watch'
 import { conversationEnded, targetedIn, turnEnded, turnStarted } from './wake'
@@ -12,7 +12,7 @@ import {keepParticipants} from './participants'
 
 const TOOL = 'mcp__fleet-room__post'
 const ASK_TOOL = 'mcp__fleet-room__ask'
-export const LOADED_VERSION = '0.13.3'
+export const LOADED_VERSION = '0.14.0'
 const CACHE_ROOT = /^(.*)[/\\]cache[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\][^/\\]+$/
 const CODEX_TOOLS = [
   {name: 'codex_chats', description: 'List the Codex app chats on this machine that work in this session’s project folder (all: true lists every folder): UUID, title, folder, last activity, last user message. Propose one to the owner; pair only after the owner confirms.',
@@ -110,7 +110,7 @@ const targetOf = async ($: EngineInterface, config: Configured, thread: string):
 }
 const post = async ($: EngineInterface, config: Configured, raw: Record<string, unknown>): Promise<{result: string} | {deny: string}> => {
   const {link, room} = config
-  if (typeof raw.text !== 'string' || !raw.text.trim() || raw.text.length > 8_000
+  if (typeof raw.text !== 'string' || !raw.text.trim()
     || (raw.thread === undefined) === (raw.topic === undefined)) return {deny: 'Give text and exactly one of thread or topic.'}
   const topic = raw.topic
   const thread = raw.thread
@@ -119,6 +119,8 @@ const post = async ($: EngineInterface, config: Configured, raw: Record<string, 
   const early = topic !== undefined ? postScope('new topic') : undefined
   if (early) return {deny: early}
   if (raw.text.includes(link.token) || (typeof topic === 'string' && topic.includes(link.token))) return {deny: 'Refused credential-bearing text.'}
+  const long = tooLong(raw.text.length)
+  if (long) return {deny: long}
   try {
     const me = need(await whoAmI($, link))
     let target: Conversation | {refused: string}
@@ -132,10 +134,9 @@ const post = async ($: EngineInterface, config: Configured, raw: Record<string, 
     const recent = need(await newest($, link, target.id, messages => capHistory(THREAD_LOOP_CAP, messages)))
     const verdict = capVerdict(room, me, recent)
     if (!verdict.ok) return {deny: verdict.why}
-    const posted = need(await send($, link, target.id, raw.text, THREAD_LOOP_CAP - tailBots(recent)))
+    need(await send($, link, target.id, raw.text))
     await answered($, target.id)
-    return {result: ((topic ? 'Started' : 'Posted to') + ' "' + target.name + '" (' + target.id + ') as ' + me.name
-      + (posted.length > 1 ? ' in ' + posted.length + ' messages.' : '.')).replaceAll(link.token, '[redacted]')}
+    return {result: ((topic ? 'Started' : 'Posted to') + ' "' + target.name + '" (' + target.id + ') as ' + me.name + '.').replaceAll(link.token, '[redacted]')}
   } catch (error) {
     return {deny: error instanceof DiscordFailure ? error.outcome.why : 'fleet-room failed while posting; text may already be posted. Tell the operator before repeating it.'}
   }
